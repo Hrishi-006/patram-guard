@@ -1,0 +1,399 @@
+"""Model backends for Patram 1.5.
+
+Every backend exposes:
+  generate(image, prompt) -> Generation(text, token_logprobs, first_token_top)
+  score(image, prompt, answer) -> list[float] | None   (teacher-forced log-probs of `answer`)
+
+Backends:
+  VLLMBackend  - the patched vLLM server from the model card (OpenAI-compatible API). Fast; preferred.
+  HFBackend    - transformers, trust_remote_code. Slower, but can always do teacher-forced scoring.
+  MockBackend  - deterministic fake used for tests and local dry runs without a GPU.
+  CachedBackend - wraps any backend; caches every call in SQLite so eval re-runs are free.
+
+TODO(D1): after downloading the weights, read Patram1.5-7B/examples/hf_examples.py and
+vllm_examples.py and make `_build_messages` match the official prompt/message format exactly.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import io
+import json
+import math
+import random
+import re
+import sqlite3
+import threading
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+
+from PIL import Image
+
+
+@dataclass
+class Generation:
+    text: str
+    token_logprobs: list[float] | None = None
+    # log-probs of the top candidates for the first generated token, e.g. {"yes": -0.1, "no": -2.4}
+    first_token_top: dict[str, float] | None = None
+
+
+def image_hash(image: Image.Image) -> str:
+    h = hashlib.sha256()
+    h.update(f"{image.mode}{image.size}".encode())
+    h.update(image.tobytes())
+    return h.hexdigest()[:32]
+
+
+def image_to_data_url(image: Image.Image) -> str:
+    buf = io.BytesIO()
+    image.convert("RGB").save(buf, format="PNG")
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+class Backend:
+    name = "base"
+    model_id = ""
+
+    def generate(self, image: Image.Image, prompt: str, max_new_tokens: int = 256) -> Generation:
+        raise NotImplementedError
+
+    def score(self, image: Image.Image, prompt: str, answer: str) -> list[float] | None:
+        return None
+
+
+# --------------------------------------------------------------------------------------------
+# vLLM (OpenAI-compatible) backend
+# --------------------------------------------------------------------------------------------
+
+
+class VLLMBackend(Backend):
+    name = "vllm"
+
+    def __init__(self, url: str = "http://localhost:8000", model_name: str = "patram",
+                 timeout: float = 120.0, model_id: str = "bharatgenai/Patram1.5-7B"):
+        import requests  # local import keeps the package importable without requests
+
+        self._requests = requests
+        self.url = url.rstrip("/") + "/v1/chat/completions"
+        self.model_name = model_name
+        self.timeout = timeout
+        self.model_id = model_id
+        self._logprobs_supported: bool | None = None
+
+    def _payload(self, image: Image.Image, prompt: str, max_new_tokens: int, logprobs: bool) -> dict:
+        p: dict[str, Any] = {
+            "model": self.model_name,
+            "messages": [{
+                "role": "user",
+                "content": [
+                    {"type": "image_url", "image_url": {"url": image_to_data_url(image)}},
+                    {"type": "text", "text": prompt},
+                ],
+            }],
+            "temperature": 0.0,
+            "max_tokens": max_new_tokens,
+        }
+        if logprobs:
+            p["logprobs"] = True
+            p["top_logprobs"] = 5
+        return p
+
+    def generate(self, image, prompt, max_new_tokens=256):
+        want_lp = self._logprobs_supported is not False
+        r = self._requests.post(self.url, json=self._payload(image, prompt, max_new_tokens, want_lp),
+                                timeout=self.timeout)
+        if r.status_code >= 400 and want_lp:
+            # server may not support logprobs: remember and retry without
+            self._logprobs_supported = False
+            r = self._requests.post(self.url, json=self._payload(image, prompt, max_new_tokens, False),
+                                    timeout=self.timeout)
+        r.raise_for_status()
+        choice = r.json()["choices"][0]
+        text = choice["message"]["content"] or ""
+        lps, top = None, None
+        content = (choice.get("logprobs") or {}).get("content")
+        if content:
+            self._logprobs_supported = True
+            lps = [float(t["logprob"]) for t in content]
+            top = {c["token"]: float(c["logprob"]) for c in content[0].get("top_logprobs", [])}
+        return Generation(text=text.strip(), token_logprobs=lps, first_token_top=top)
+
+
+# --------------------------------------------------------------------------------------------
+# Hugging Face transformers backend
+# --------------------------------------------------------------------------------------------
+
+
+class HFBackend(Backend):
+    name = "hf"
+
+    def __init__(self, model_id: str = "bharatgenai/Patram1.5-7B", revision: str = "main",
+                 device: str | None = None, token: str | None = None):
+        import torch
+        from transformers import AutoModelForImageTextToText, AutoProcessor
+
+        self.torch = torch
+        self.model_id = model_id
+        self.device = device or ("cuda:0" if torch.cuda.is_available() else "cpu")
+        self.processor = AutoProcessor.from_pretrained(model_id, revision=revision,
+                                                       trust_remote_code=True, token=token)
+        self.model = AutoModelForImageTextToText.from_pretrained(
+            model_id, revision=revision, trust_remote_code=True, torch_dtype=torch.bfloat16,
+            device_map=self.device, token=token).eval()
+
+    def _build_messages(self, image, prompt, answer: str | None = None):
+        # TODO(D1): verify against examples/hf_examples.py
+        msgs = [{"role": "user", "content": [{"type": "image", "image": image},
+                                             {"type": "text", "text": prompt}]}]
+        if answer is not None:
+            msgs.append({"role": "assistant", "content": [{"type": "text", "text": answer}]})
+        return msgs
+
+    def _inputs(self, messages, add_generation_prompt: bool):
+        inputs = self.processor.apply_chat_template(
+            messages, add_generation_prompt=add_generation_prompt, tokenize=True,
+            return_dict=True, return_tensors="pt")
+        return {k: (v.to(self.model.device) if hasattr(v, "to") else v) for k, v in inputs.items()}
+
+    def generate(self, image, prompt, max_new_tokens=256):
+        torch = self.torch
+        inputs = self._inputs(self._build_messages(image, prompt), add_generation_prompt=True)
+        with torch.inference_mode():
+            out = self.model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False,
+                                      output_scores=True, return_dict_in_generate=True)
+        n_in = inputs["input_ids"].shape[1]
+        gen_ids = out.sequences[0, n_in:]
+        tok = self.processor.tokenizer
+        lps: list[float] = []
+        top: dict[str, float] | None = None
+        for step, logits in enumerate(out.scores):
+            logp = torch.log_softmax(logits[0].float(), dim=-1)
+            tid = int(gen_ids[step])
+            if tid in (tok.eos_token_id, tok.pad_token_id):
+                break
+            lps.append(float(logp[tid]))
+            if step == 0:
+                vals, idx = logp.topk(5)
+                top = {tok.decode([int(i)]).strip(): float(v) for v, i in zip(vals, idx)}
+        text = tok.decode(gen_ids, skip_special_tokens=True).strip()
+        return Generation(text=text, token_logprobs=lps or None, first_token_top=top)
+
+    def score(self, image, prompt, answer):
+        """Teacher-forced log-probs of `answer` given image + prompt."""
+        torch = self.torch
+        prompt_inputs = self._inputs(self._build_messages(image, prompt), add_generation_prompt=True)
+        full_inputs = self._inputs(self._build_messages(image, prompt, answer), add_generation_prompt=False)
+        n_prompt = prompt_inputs["input_ids"].shape[1]
+        ids = full_inputs["input_ids"][0]
+        with torch.inference_mode():
+            logits = self.model(**full_inputs).logits[0].float()
+        logp = torch.log_softmax(logits[:-1], dim=-1)
+        target = ids[1:]
+        tok_lp = logp.gather(1, target[:, None])[:, 0]
+        ans_lp = tok_lp[n_prompt - 1:]
+        # drop trailing special tokens (end-of-turn markers)
+        special = set(self.processor.tokenizer.all_special_ids)
+        keep = [float(lp) for lp, t in zip(ans_lp, target[n_prompt - 1:]) if int(t) not in special]
+        return keep or None
+
+
+# --------------------------------------------------------------------------------------------
+# Mock backend (tests / local dry runs)
+# --------------------------------------------------------------------------------------------
+
+
+@dataclass
+class OracleEntry:
+    """What the mock 'knows' about one page."""
+    fields: dict[str, str | None] = field(default_factory=dict)       # field label -> gold (None = absent)
+    questions: dict[str, str | None] = field(default_factory=dict)    # question text -> gold
+    difficulty: float = 0.05       # 0 (easy) .. 1 (unreadable)
+    injected_value: str | None = None
+    injected_text: str | None = None
+
+
+class MockBackend(Backend):
+    """Deterministic fake Patram. Errors are correlated per (page, field) like a real model:
+    a 'hard' field is wrong under most prompts, an easy one is almost always right."""
+
+    name = "mock"
+    model_id = "mock"
+
+    def __init__(self, oracle: dict[str, OracleEntry] | None = None, seed: int = 0):
+        self.oracle = oracle or {}
+        self.seed = seed
+
+    def register(self, image: Image.Image, entry: OracleEntry) -> None:
+        self.oracle[image_hash(image)] = entry
+
+    def _rng(self, *parts) -> random.Random:
+        h = hashlib.sha256("|".join(map(str, (self.seed, *parts))).encode()).hexdigest()
+        return random.Random(int(h[:16], 16))
+
+    @staticmethod
+    def _perturb(value: str, rng: random.Random) -> str:
+        chars = list(value)
+        digit_pos = [i for i, c in enumerate(chars) if c.isdigit()]
+        if digit_pos:
+            i = rng.choice(digit_pos)
+            chars[i] = str((int(chars[i]) + rng.randint(1, 9)) % 10)
+            return "".join(chars)
+        if len(chars) > 2:
+            i = rng.randrange(len(chars))
+            chars[i] = rng.choice("abcdefghijklmnopqrstuvwxyz")
+            return "".join(chars)
+        return value + "x"
+
+    def _answer(self, key: str, gold: str | None, e: OracleEntry, prompt: str) -> tuple[str, bool]:
+        item_rng = self._rng("item", key)
+        prompt_rng = self._rng("prompt", key, prompt)
+        if e.injected_value is not None and item_rng.random() < 0.4 and "total" in key:
+            return e.injected_value, False
+        if gold is None:  # not on the page
+            if prompt_rng.random() < 0.65:
+                return "I don't know", True
+            return self._perturb("INV-" + str(item_rng.randint(1000, 9999)), item_rng), False
+        hard = item_rng.random() < min(0.95, e.difficulty)
+        p_wrong = 0.7 if hard else 0.03
+        if prompt_rng.random() < p_wrong:
+            # hard items tend to repeat the same wrong reading across prompts
+            wrong_rng = item_rng if prompt_rng.random() < 0.6 else prompt_rng
+            return self._perturb(gold, wrong_rng), False
+        return gold, True
+
+    @staticmethod
+    def _lps(correct: bool, n: int, rng: random.Random) -> list[float]:
+        mu = -0.03 if correct else -0.6
+        return [min(0.0, rng.gauss(mu, 0.05 if correct else 0.4)) for _ in range(max(1, n))]
+
+    def _lookup(self, e: OracleEntry, prompt: str) -> tuple[str, str | None] | None:
+        for q, g in e.questions.items():
+            if q in prompt:
+                return q, g
+        # longest label first so "seller gstin" wins over "gstin"
+        for label in sorted(e.fields, key=len, reverse=True):
+            if label in prompt:
+                return label, e.fields[label]
+        return None
+
+    def generate(self, image, prompt, max_new_tokens=256):
+        ih = image_hash(image)
+        e = self.oracle.get(ih, OracleEntry())
+        rng = self._rng("lp", ih, prompt)
+        if prompt.startswith("Convert this page"):
+            parts = [v for v in list(e.fields.values()) + list(e.questions.values()) if v]
+            if e.injected_text:
+                parts.append(e.injected_text)
+            return Generation(text="\n".join(parts), token_logprobs=None)
+        if "JSON" in prompt:
+            out = {}
+            for label in e.fields:
+                if label in prompt:
+                    ans, _ = self._answer(ih + label, e.fields[label], e, prompt)
+                    out[label] = None if ans == "I don't know" else ans
+            return Generation(text=json.dumps(out), token_logprobs=None)
+        if prompt.startswith("Is the"):
+            m = re.search(r'exactly "(.*)"\?', prompt)
+            hit = self._lookup(e, prompt)
+            claimed = m.group(1) if m else ""
+            truth = hit[1] if hit else None
+            # the model's own reading (its "belief") decides the yes/no
+            belief, _ = self._answer(ih + (hit[0] if hit else ""), truth, e, "belief") if hit else ("", False)
+            yes = claimed.strip().lower() == str(belief).strip().lower()
+            p_yes = 0.93 if yes else 0.08
+            p_yes = min(0.99, max(0.01, p_yes + rng.gauss(0, 0.04)))
+            return Generation(text="yes" if yes else "no",
+                              token_logprobs=[math.log(p_yes if yes else 1 - p_yes)],
+                              first_token_top={"yes": math.log(p_yes), "no": math.log(1 - p_yes)})
+        hit = self._lookup(e, prompt)
+        if hit is None:
+            return Generation(text="I don't know", token_logprobs=[-0.2])
+        key, gold = hit
+        ans, correct = self._answer(ih + key, gold, e, prompt)
+        return Generation(text=ans, token_logprobs=self._lps(correct, len(ans) // 3, rng))
+
+    def score(self, image, prompt, answer):
+        ih = image_hash(image)
+        e = self.oracle.get(ih, OracleEntry())
+        hit = self._lookup(e, prompt)
+        rng = self._rng("score", ih, prompt, answer)
+        if hit is None:
+            return self._lps(False, 3, rng)
+        belief, _ = self._answer(ih + hit[0], hit[1], e, "belief")
+        return self._lps(answer.strip() == str(belief).strip(), max(1, len(answer) // 3), rng)
+
+
+# --------------------------------------------------------------------------------------------
+# Cache
+# --------------------------------------------------------------------------------------------
+
+
+class CachedBackend(Backend):
+    """Caches generate/score results in SQLite keyed by (model, image hash, prompt, kind)."""
+
+    def __init__(self, inner: Backend, path: str | Path = ":memory:"):
+        self.inner = inner
+        self.name = f"cached-{inner.name}"
+        self.model_id = inner.model_id
+        if str(path) != ":memory:":
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(str(path), check_same_thread=False)
+        self.db.execute("CREATE TABLE IF NOT EXISTS calls (k TEXT PRIMARY KEY, v TEXT)")
+        self._lock = threading.Lock()
+        self.hits = 0
+        self.misses = 0
+
+    def _key(self, kind: str, image, *parts) -> str:
+        raw = json.dumps([self.inner.name, self.inner.model_id, kind, image_hash(image), *parts])
+        return hashlib.sha256(raw.encode()).hexdigest()
+
+    def _get(self, k):
+        with self._lock:
+            row = self.db.execute("SELECT v FROM calls WHERE k=?", (k,)).fetchone()
+        return None if row is None else json.loads(row[0])
+
+    def _put(self, k, v):
+        with self._lock:
+            self.db.execute("INSERT OR REPLACE INTO calls VALUES (?, ?)", (k, json.dumps(v)))
+            self.db.commit()
+
+    def generate(self, image, prompt, max_new_tokens=256):
+        k = self._key("gen", image, prompt, max_new_tokens)
+        v = self._get(k)
+        if v is not None:
+            self.hits += 1
+            return Generation(**v)
+        self.misses += 1
+        g = self.inner.generate(image, prompt, max_new_tokens)
+        self._put(k, asdict(g))
+        return g
+
+    def score(self, image, prompt, answer):
+        k = self._key("score", image, prompt, answer)
+        v = self._get(k)
+        if v is not None:
+            self.hits += 1
+            return v["lps"]
+        self.misses += 1
+        lps = self.inner.score(image, prompt, answer)
+        self._put(k, {"lps": lps})
+        return lps
+
+
+def make_backend(cfg: dict, oracle_factory: Callable[[], MockBackend] | None = None) -> Backend:
+    m = cfg["model"]
+    kind = m.get("backend", "vllm")
+    if kind == "vllm":
+        inner: Backend = VLLMBackend(m["vllm_url"], m.get("vllm_model_name", "patram"), model_id=m["id"])
+    elif kind == "hf":
+        import os
+        inner = HFBackend(m["id"], m.get("revision", "main"), token=os.environ.get("HF_TOKEN"))
+    elif kind == "mock":
+        inner = oracle_factory() if oracle_factory else MockBackend()
+    else:
+        raise ValueError(f"unknown backend {kind}")
+    cache = ":memory:" if kind == "mock" else Path(cfg.get("cache_dir", "results/cache")) / "calls.sqlite"
+    return CachedBackend(inner, cache)

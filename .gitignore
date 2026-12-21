@@ -1,0 +1,21 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+*.egg-info/
+.pytest_cache/
+
+# model weights and large data
+Patram1.5-7B/
+models/
+data/stress/images/
+data/stress/items.jsonl
+data/cache/
+
+# run artefacts (commit results/final/ deliberately when numbers are frozen)
+results/cache/
+results/runs/
+
+# local smoke-test output
+results/smoke_invoice.png
+.DS_Store
