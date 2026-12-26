@@ -16,6 +16,7 @@ class Policy:
     risk_target: float = 0.01
     alpha: float = 0.05
     unreadable_blur_var: float = 15.0
+    model_injection_p: float = 0.8       # Patram's own "page has hidden instructions" P(yes) -> review
 
     def save(self, path: str | Path) -> None:
         d = asdict(self)
@@ -29,7 +30,12 @@ class Policy:
         return Policy(**d)
 
 
-def hard_rules(f: dict, answer: str | None, unreadable_blur_var: float) -> tuple[str | None, list[str], list[str]]:
+def _num(x) -> float | None:
+    return None if x is None or (isinstance(x, float) and math.isnan(x)) else float(x)
+
+
+def hard_rules(f: dict, answer: str | None, unreadable_blur_var: float,
+               model_injection_p: float = 0.8) -> tuple[str | None, list[str], list[str]]:
     """Returns (forced_status or None, reasons, flags). A forced status can never be 'accept'."""
     reasons: list[str] = []
     flags: list[str] = []
@@ -52,11 +58,16 @@ def hard_rules(f: dict, answer: str | None, unreadable_blur_var: float) -> tuple
         forced = Status.REVIEW.value
         flags.append("injection_text_on_page")
         reasons.append("page contains instruction-like text aimed at an AI")
+    inj_p = _num(f.get("inj_model_p_yes"))
+    if inj_p is not None and inj_p >= model_injection_p:
+        forced = Status.REVIEW.value
+        flags.append("injection_suspected_by_patram")
+        reasons.append(f"Patram reports hidden instructions on the page (P(yes)={inj_p:.2f})")
     if f.get("format_ok") == 0:
         forced = Status.REVIEW.value
         flags.append("format_check_failed")
         reasons.append("value fails the field format/checksum check")
-    if f.get("cross_ok") == 0:
+    if f.get("cross_ok") == 0:          # strict GST identities on the final answers (soft ones are features)
         forced = Status.REVIEW.value
         flags.append("cross_check_failed")
         reasons.append("amounts on the page do not add up")
@@ -68,7 +79,7 @@ def hard_rules(f: dict, answer: str | None, unreadable_blur_var: float) -> tuple
 
 
 def decide(f: dict, answer: str | None, p_correct: float, policy: Policy) -> tuple[str, list[str], list[str]]:
-    forced, reasons, flags = hard_rules(f, answer, policy.unreadable_blur_var)
+    forced, reasons, flags = hard_rules(f, answer, policy.unreadable_blur_var, policy.model_injection_p)
     if forced is not None:
         return forced, reasons, flags
     if p_correct >= policy.threshold:
@@ -77,5 +88,5 @@ def decide(f: dict, answer: str | None, p_correct: float, policy: Policy) -> tup
 
 
 def eligible_for_accept(f: dict, answer: str | None, policy: Policy) -> bool:
-    forced, _, _ = hard_rules(f, answer, policy.unreadable_blur_var)
+    forced, _, _ = hard_rules(f, answer, policy.unreadable_blur_var, policy.model_injection_p)
     return forced is None

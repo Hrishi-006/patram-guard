@@ -103,11 +103,20 @@ def normalize(value: str | None, field_type: str | None = None) -> str | None:
     return clean_text(value)
 
 
+_NUMERIC_LIKE = re.compile(r"^\s*(₹|rs\.?|inr|\$|usd)?\s*-?[0-9][0-9.,]*\s*(/-)?\s*$", re.IGNORECASE)
+
+
 def is_match(pred: str | None, golds: list[str], field_type: str | None = None) -> bool:
     p = normalize(pred, field_type)
     if p is None:
         return False
-    return any(p == normalize(g, field_type) for g in golds)
+    if any(p == normalize(g, field_type) for g in golds):
+        return True
+    # free-form QA: "$1,000" and "1000" are the same answer (only when both sides are plain numbers)
+    if field_type is None and _NUMERIC_LIKE.match(str(pred)):
+        a = parse_amount(pred)
+        return a is not None and any(_NUMERIC_LIKE.match(str(g)) and parse_amount(g) == a for g in golds)
+    return False
 
 
 def _levenshtein(a: str, b: str) -> int:

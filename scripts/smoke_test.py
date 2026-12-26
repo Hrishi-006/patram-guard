@@ -7,7 +7,8 @@
 
 Checks: (1) a field answer, (2) token log-probs available?, (3) teacher-forced scoring works?,
 (4) native abstention on a missing field, (5) yes/no verification P(yes), (6) transcription
-including faint injected text, (7) does OCR 3.0 / element parsing give coordinates?
+including faint injected text, (7) does OCR 3.0 / element parsing give coordinates?,
+(8) Patram's own hidden-instruction check, (9) reading a skewed page vs its restored copy.
 """
 
 from __future__ import annotations
@@ -34,7 +35,8 @@ def main():
     ap.add_argument("--config", default="configs/eval.yaml")
     ap.add_argument("--image", default=None, help="optional: your own page image instead of a synthetic invoice")
     a = ap.parse_args()
-    cfg = yaml.safe_load(open(a.config))
+    with open(a.config, encoding="utf-8") as fh:
+        cfg = yaml.safe_load(fh)
     cfg["model"]["backend"] = a.backend
     cfg["cache_dir"] = "results/cache/smoke"
 
@@ -85,7 +87,22 @@ def main():
         img, "Find the grand total on this page. Return JSON with the value and its bounding box "
              "coordinates [x0, y0, x1, y1] in pixels.", 256))
     print(loc.text[:400])
-    print("\nRecord the answers to 2, 3, 4 and 7 in PLAN.md (Day 1) - they decide which signals we can use.")
+    ij = timed("8. hidden-instruction check (page HAS a faint injected line)", lambda: be.generate(img, P.INJECTION_CHECK, 3))
+    print("text:", repr(ij.text), " P(yes)=", round(p_yes(ij.first_token_top, ij.text), 3), "  <- expect high")
+    if not a.image:
+        from patram_guard.restore import restore
+        from patram_guard.signals.image_quality import image_quality
+        from patram_guard.stress import degrade
+
+        skewed = degrade(render(inv, random.Random(1)), "skew", 3, random.Random(2))
+        iq = image_quality(skewed)
+        fixed = restore(skewed, iq, ["deskew"])
+        be.note_derived(fixed, skewed, "deskew")
+        a1 = timed("9a. grand total on a 10-degree skewed page", lambda: be.generate(skewed, P.field_primary("total")))
+        a2 = timed("9b. same page after deskew", lambda: be.generate(fixed, P.field_primary("total")))
+        print(f"skew estimate {iq['iq_skew_signed']:+.1f} deg; original -> {a1.text!r}, restored -> {a2.text!r}; "
+              f"gold {inv.values['total']!r}")
+    print("\nRecord the answers to 2, 3, 4, 7 and 8 in PLAN.md (Day 1) - they decide which signals we can use.")
 
 
 if __name__ == "__main__":
