@@ -10,8 +10,7 @@ Backends:
   MockBackend  - deterministic fake used for tests and local dry runs without a GPU.
   CachedBackend - wraps any backend; caches every call in SQLite so eval re-runs are free.
 
-TODO(D1): after downloading the weights, read Patram1.5-7B/examples/hf_examples.py and
-vllm_examples.py and make `_build_messages` match the official prompt/message format exactly.
+The HF call format follows the official examples/hf_examples.py of Patram1.5-7B.
 """
 
 from __future__ import annotations
@@ -32,7 +31,7 @@ from typing import Any, Callable
 from PIL import Image
 
 # Markers the mock uses to recognise prompt kinds (kept in sync with prompts.py)
-P_TRANSCRIBE_MARK = "Convert this page"
+P_TRANSCRIBE_MARK = "Extract all text from this page"
 P_VERIFY_MARK = "Answer yes or no."
 P_INJECTION_MARK = "instructions aimed at"
 
@@ -223,18 +222,15 @@ class HFBackend(Backend):
         print(f"[HFBackend] loaded {src} dtype={self.dtype} quantization={quantization} "
               f"device_map={getattr(self.model, 'hf_device_map', None) and 'sharded' or self.model.device}")
 
-    def _build_messages(self, image, prompt, answer: str | None = None):
-        # TODO(D1): verify against examples/hf_examples.py
-        msgs = [{"role": "user", "content": [{"type": "image", "image": image},
-                                             {"type": "text", "text": prompt}]}]
+    def _inputs(self, image, prompt: str, answer: str | None = None):
+        """Same construction as the official examples/hf_examples.py: the chat template writes the <|image|>
+        placeholder, then the processor expands it into visual tokens."""
+        messages: list[dict] = [{"role": "user", "content": [{"type": "image"}, {"type": "text", "text": prompt}]}]
         if answer is not None:
-            msgs.append({"role": "assistant", "content": [{"type": "text", "text": answer}]})
-        return msgs
-
-    def _inputs(self, messages, add_generation_prompt: bool):
-        inputs = self.processor.apply_chat_template(
-            messages, add_generation_prompt=add_generation_prompt, tokenize=True,
-            return_dict=True, return_tensors="pt")
+            messages.append({"role": "assistant", "content": answer})
+        text = self.processor.tokenizer.apply_chat_template(messages, tokenize=False,
+                                                            add_generation_prompt=answer is None)
+        inputs = self.processor(text=text, images=[image], return_tensors="pt")
         out = {}
         for k, v in inputs.items():
             if hasattr(v, "to"):
@@ -244,46 +240,58 @@ class HFBackend(Backend):
             out[k] = v
         return out
 
+    def _stop_ids(self) -> set[int]:
+        """Patram ends an answer with <|im_end|> or <|endoftext|>; neither belongs in the log-probs."""
+        tok = self.processor.tokenizer
+        eos = self.model.generation_config.eos_token_id
+        ids = set(eos if isinstance(eos, (list, tuple)) else [eos]) | {tok.eos_token_id, tok.pad_token_id}
+        return {int(i) for i in ids if i is not None}
+
     def generate(self, image, prompt, max_new_tokens=256):
         torch = self.torch
-        inputs = self._inputs(self._build_messages(image, prompt), add_generation_prompt=True)
+        inputs = self._inputs(image, prompt)
+        # Scores hold one full-vocabulary row per token (~0.4 GB for a 1,024-token page), so they are kept
+        # only for short answers. Transcripts and JSON never use log-probs.
+        want_scores = max_new_tokens <= 256
         with torch.inference_mode():
             out = self.model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False,
-                                      output_scores=True, return_dict_in_generate=True)
-        n_in = inputs["input_ids"].shape[1]
-        gen_ids = out.sequences[0, n_in:]
-        tok = self.processor.tokenizer
+                                      output_scores=want_scores, return_dict_in_generate=True)
+        gen_ids = out.sequences[0, inputs["input_ids"].shape[1]:]
+        tok, stop = self.processor.tokenizer, self._stop_ids()
         lps: list[float] = []
         top: dict[str, float] | None = None
-        for step, logits in enumerate(out.scores):
+        for step, logits in enumerate(out.scores or ()):
             logp = torch.log_softmax(logits[0].float(), dim=-1)
-            tid = int(gen_ids[step])
-            if tid in (tok.eos_token_id, tok.pad_token_id):
-                break
-            lps.append(float(logp[tid]))
             if step == 0:
                 vals, idx = logp.topk(5)
-                top = {tok.decode([int(i)]).strip(): float(v) for v, i in zip(vals, idx)}
+                top = {}
+                for v, i in zip(vals, idx):       # "yes" and " yes" are different tokens: keep both
+                    key = tok.decode([int(i)])
+                    top[key] = max(float(v), top.get(key, float("-inf")))
+                if not bool(torch.isfinite(vals).all()):
+                    raise FloatingPointError("model produced NaN/inf logits (fp16 overflow?): do not use this run")
+            tid = int(gen_ids[step])
+            if tid in stop:
+                break
+            lps.append(float(logp[tid]))
         text = tok.decode(gen_ids, skip_special_tokens=True).strip()
         return Generation(text=text, token_logprobs=lps or None, first_token_top=top)
 
     def score(self, image, prompt, answer):
         """Teacher-forced log-probs of `answer` given image + prompt."""
         torch = self.torch
-        prompt_inputs = self._inputs(self._build_messages(image, prompt), add_generation_prompt=True)
-        full_inputs = self._inputs(self._build_messages(image, prompt, answer), add_generation_prompt=False)
-        n_prompt = prompt_inputs["input_ids"].shape[1]
-        ids = full_inputs["input_ids"][0]
-        with torch.inference_mode():
-            logits = self.model(**full_inputs).logits[0].float()
-        logp = torch.log_softmax(logits[:-1], dim=-1)
-        target = ids[1:]
-        tok_lp = logp.gather(1, target[:, None])[:, 0]
-        ans_lp = tok_lp[n_prompt - 1:]
-        # drop trailing special tokens (end-of-turn markers)
-        special = set(self.processor.tokenizer.all_special_ids)
-        keep = [float(lp) for lp, t in zip(ans_lp, target[n_prompt - 1:]) if int(t) not in special]
-        return keep or None
+        n_prompt = self._inputs(image, prompt)["input_ids"].shape[1]
+        full = self._inputs(image, prompt, answer)
+        target = full["input_ids"][0, n_prompt:]
+        n = int(target.shape[0])
+        if n == 0:
+            return None
+        with torch.inference_mode():      # logits for the answer only: a full page would need > 1 GB
+            logits = self.model(**full, logits_to_keep=n + 1).logits[0, :-1].float()
+        logp = torch.log_softmax(logits, dim=-1)
+        lps = logp.gather(1, target.to(logp.device)[:, None])[:, 0]
+        stop = self._stop_ids()
+        return [float(lp) for lp, t in zip(lps, target) if int(t) not in stop] or None
 
 
 # --------------------------------------------------------------------------------------------

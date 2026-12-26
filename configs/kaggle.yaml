@@ -2,7 +2,7 @@
 
 model:
   id: bharatgenai/Patram1.5-7B
-  revision: main          # TODO(D1): pin to the exact commit hash after download
+  revision: 02bef1fe7f87ee19288aacca852a7314567e3d96   # pinned 26 Dec 2026
   backend: hf            # Kaggle has no Docker, so no patched-vLLM server: use transformers
   local_path: /kaggle/tmp/Patram1.5-7B   # downloaded by the notebook (outside /kaggle/working: 20 GB output cap)
   vllm_url: http://localhost:8000

@@ -27,7 +27,7 @@ from PIL import Image
 from . import prompts as P
 from .calibrate import Calibrator
 from .model import Backend, image_hash
-from .normalize import is_abstention, normalize
+from .normalize import is_abstention, normalize, strip_markup
 from .policy import Policy, decide
 from .restore import needs_restore, restore
 from .signals.image_quality import image_quality
@@ -49,6 +49,21 @@ def _parse_json(text: str) -> dict:
         return d if isinstance(d, dict) else {}
     except json.JSONDecodeError:
         return {}
+
+
+def _match_keys(d: dict, fields: tuple[str, ...]) -> dict:
+    """Patram may answer with printed labels ("Invoice Number") instead of our keys ("invoice_number").
+    Only an exact match after dropping case and punctuation is accepted, never a guess."""
+    def squash(x):
+        return re.sub(r"[^a-z0-9]", "", str(x).lower())
+
+    names = {squash(n): f for f in fields for n in (P.label(f), f)}
+    out = {}
+    for k, v in d.items():
+        f = names.get(squash(k))
+        if f and f not in out and not isinstance(v, (dict, list)):
+            out[f] = v
+    return out
 
 
 def _nan(x) -> bool:
@@ -97,10 +112,11 @@ class Guard:
         ctx: dict = {"transcript": None, "json": {}, "iq": {}, "inj_p": math.nan, "restored": None,
                      "restore_ops": []}
         if self.sig.get("use_transcript_grounding", True):
-            ctx["transcript"] = self._gen(image, P.TRANSCRIBE,
-                                          int(self.sig.get("transcribe_max_tokens", 2048))).text
+            ctx["transcript"] = strip_markup(self._gen(
+                image, P.TRANSCRIBE, int(self.sig.get("transcribe_max_tokens", 2048))).text)
         if self.sig.get("use_json_extraction", True) and page_fields:
-            ctx["json"] = _parse_json(self._gen(image, P.json_extraction(list(page_fields)), 1024).text)
+            ctx["json"] = _match_keys(_parse_json(
+                self._gen(image, P.json_extraction(list(page_fields)), 1024).text), page_fields)
         if self.sig.get("use_image_quality", True):
             ctx["iq"] = image_quality(image)
         if self.sig.get("use_injection_check", True):

@@ -2,7 +2,7 @@
 
 model:
   id: bharatgenai/Patram1.5-7B
-  revision: main          # TODO(D1): pin to the exact commit hash after download
+  revision: 02bef1fe7f87ee19288aacca852a7314567e3d96   # pinned 26 Dec 2026
   backend: vllm          # vllm | hf | mock
   vllm_url: http://localhost:8000
   vllm_model_name: patram

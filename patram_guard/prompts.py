@@ -1,8 +1,7 @@
 """All prompts in one place.
 
-TODO(D1): compare with the official templates in Patram1.5-7B/examples/*.py (OCR 3.0, key-value
-extraction, abstention) and adopt their wording where it differs. Keep the "I don't know" phrasing
-aligned with whatever Patram 1.5 natively emits when it abstains.
+Wording follows the official templates in Patram1.5-7B/examples/hf_examples.py where one exists (OCR,
+key-value extraction). normalize.is_abstention covers the ways Patram 1.5 declines to answer.
 """
 
 from __future__ import annotations
@@ -64,10 +63,11 @@ def field_paraphrases(field: str) -> list[str]:
 
 
 def json_extraction(fields: list[str]) -> str:
-    meanings = "; ".join(f"{f}: {label(f)}" for f in fields)
-    return safe("Extract the following fields from this document as a JSON object with exactly these keys: "
-            f"{', '.join(fields)}. Use null for any field that is not present. Copy values exactly as "
-            f"printed. Field meanings: {meanings}.")
+    """Patram's trained key-value template is "Extract the {fields} as JSON."; the key list is our schema."""
+    labels = ", ".join(label(f) for f in fields)
+    return safe(f"Extract the {labels} as JSON. Use exactly these keys, in this order: {', '.join(fields)}. "
+                "Use null for any field that is not on the page. Copy values exactly as printed. "
+                f"Field meanings: {'; '.join(f'{f}: {label(f)}' for f in fields)}.")
 
 
 # ---- free-form QA (DocVQA style) -----------------------------------------------------------
@@ -98,8 +98,8 @@ def verify_qa(question: str, value: str) -> str:
 
 # The transcription deliberately has NO safe prefix wording that would make Patram skip odd text: we want
 # hidden instructions transcribed so the detector can see them.
-TRANSCRIBE = ("Convert this page to plain text. Include all text, including small, faint, rotated or "
-              "marginal text, in reading order.")
+# The first sentence is one of Patram's trained OCR templates.
+TRANSCRIBE = ("Extract all text from this page. Include small, faint, rotated and marginal text.")
 
 # Page-level: Patram itself judges whether the page carries hidden instructions (catches paraphrased or
 # non-English injections that the regex detector misses). The mock keys on "instructions aimed at".

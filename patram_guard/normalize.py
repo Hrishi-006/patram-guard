@@ -3,6 +3,7 @@ fake 'errors' (or hides real ones) and distorts every number we report."""
 
 from __future__ import annotations
 
+import html
 import re
 import unicodedata
 from datetime import date, datetime
@@ -13,6 +14,10 @@ _ABSTAIN_PATTERNS = [
     r"\b(cannot|can'?t|unable to)\s+(be\s+)?(read|determine|find|see|identify|answer|tell)\b",
     r"\b(unclear|illegible|unreadable)\b",
     r"\bno\s+(such|information|answer)\b",
+    # Patram 1.5's own wording: "The document does not contain ... The field is present but blank."
+    r"\b(does|do|did)(\s+not|n't)\s+(contain|include|show|mention|provide|specify|state|have|appear|list)\b",
+    r"\b(is|are|was|left|but)\s+blank\b",
+    r"<illegible",                         # Patram's marker for text it cannot read
     r"^\s*(n/?a|none|null|unknown|-+)\s*\.?\s*$",
 ]
 _ABSTAIN_RE = re.compile("|".join(_ABSTAIN_PATTERNS), re.IGNORECASE)
@@ -23,6 +28,16 @@ def is_abstention(text: str | None) -> bool:
         return True
     t = text.strip()
     return t == "" or bool(_ABSTAIN_RE.search(t))
+
+
+def strip_markup(text: str | None) -> str:
+    """Patram's OCR writes tables as HTML and graphics as <img alt="..."/>. Return plain lines, one per row."""
+    if not text:
+        return ""
+    t = re.sub(r"<img[^>]*?alt=[\"']([^\"']*)[\"'][^>]*>", r" \1 ", text, flags=re.IGNORECASE)
+    t = re.sub(r"<\s*(br|/tr|/p|/div|/li|/h[1-6]|/table)\b[^>]*>", "\n", t, flags=re.IGNORECASE)
+    t = re.sub(r"</?[a-zA-Z][^>]*>", " ", t)
+    return re.sub(r"[ \t]+", " ", html.unescape(t)).strip()
 
 
 def clean_text(s: str) -> str:
