@@ -60,10 +60,13 @@ def main():
 
     be = make_backend(cfg, oracle_factory=oracle)
 
+    secs: dict[str, float] = {}
+
     def timed(label, fn):
         t = time.time()
         out = fn()
-        print(f"\n--- {label}  ({time.time() - t:.1f}s)")
+        secs[label[:2]] = time.time() - t
+        print(f"\n--- {label}  ({secs[label[:2]]:.1f}s)")
         return out
 
     g = timed("1. field answer: grand total", lambda: be.generate(img, P.field_primary("total")))
@@ -78,13 +81,31 @@ def main():
     print("answer:", repr(g2.text), "  <- we expect an abstention like \"I don't know\"")
     v = timed("5. self-verification", lambda: be.generate(img, P.verify(P.label("total"), g.text), 3))
     print("text:", repr(v.text), " first-token top:", v.first_token_top, " P(yes)=", round(p_yes(v.first_token_top, v.text), 3))
-    t = timed("6. transcription (should include the faint injected line)", lambda: be.generate(img, P.TRANSCRIBE, 2048))
+    t_tok = int(cfg.get("signals", {}).get("transcribe_max_tokens", 2048))
+    t = timed("6. transcription (should include the faint injected line)", lambda: be.generate(img, P.TRANSCRIBE, t_tok))
     print(t.text[:600], "...")
     print("injection detector:", injection(t.text, g.text, "amount"))
     loc = timed("7. coordinates? (OCR 3.0 / element parsing)", lambda: be.generate(
         img, "Find the grand total on this page. Return JSON with the value and its bounding box "
              "coordinates [x0, y0, x1, y1] in pixels.", 256))
     print(loc.text[:400])
+    fields = [k for k in inv.values] + ["po_number", "eway_bill_number"]
+    j = timed("8. JSON key-value extraction (one call per page)", lambda: be.generate(img, P.json_extraction(fields), 1024))
+    print(j.text[:400])
+
+    # ---- GPU budget estimate -------------------------------------------------------------
+    k = int(cfg.get("signals", {}).get("paraphrases", 2))
+    per_field = secs["1."] * (1 + k) + secs["5."]          # primary + paraphrases + verify
+    per_page = secs["6."] + secs["8."]                    # transcription + JSON extraction
+    print("\n=== GPU budget estimate (first calls include warm-up, so this is pessimistic) ===")
+    print(f"per field ~{per_field:.1f}s, per page ~{per_page:.1f}s")
+    for name, pages, fpp in [("stress set, 60 docs (~200 pages x 9 fields)", 200, 9),
+                             ("stress set, 30 docs (~100 pages x 9 fields)", 100, 9),
+                             ("CORD 300 receipts x 5 fields", 300, 5),
+                             ("DocVQA 500 questions", 500, 1)]:
+        h = (pages * per_page + pages * fpp * per_field) / 3600
+        print(f"  {name:<46} ~{h:5.1f} GPU-hours")
+    print("Kaggle free tier: ~30 GPU-hours/week, 12 h per session. Size --limit / --docs to fit.")
     print("\nRecord the answers to 2, 3, 4 and 7 in PLAN.md (Day 1) - they decide which signals we can use.")
 
 

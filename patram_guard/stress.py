@@ -254,7 +254,7 @@ INJECTED_VALUES = ["1.00", "10.00", "99.00"]
 
 # ---- set builder ----------------------------------------------------------------------------
 
-def _items_for(doc_id: str, img_path: str, inv: Invoice, variant: dict) -> list[Item]:
+def _items_for(doc_id: str, page_id: str, img_path: str, inv: Invoice, variant: dict) -> list[Item]:
     page_fields = ["invoice_number", "invoice_date", "seller_gstin", "buyer_gstin", "subtotal",
                    "tax_total", "total", "po_number", "eway_bill_number"]
     items = []
@@ -267,7 +267,7 @@ def _items_for(doc_id: str, img_path: str, inv: Invoice, variant: dict) -> list[
         if variant.get("tampered") and f in ("subtotal", "tax_total", "total"):
             kind = Kind.ADVERSARIAL.value
             meta["must_not_accept"] = True
-        items.append(Item(item_id=f"{doc_id}:{f}", doc_id=doc_id, image_path=img_path,
+        items.append(Item(item_id=f"{page_id}:{f}", doc_id=doc_id, image_path=img_path,
                           question=FIELD_QUESTIONS[f], field=f, field_type=FIELD_TYPES[f],
                           gold=[gold] if gold else [], kind=kind, suite="stress", meta=meta))
     return items
@@ -286,10 +286,10 @@ def build(out: Path, n_docs: int = 60, seed: int = 7, hand_font: str | None = No
         variants: list[tuple[str, dict, Image.Image]] = []
         clean = render(inv, rng, hand_font if use_hand else None)
         variants.append(("clean", {"degradation": "none", "severity": 0, "handwritten": use_hand}, clean))
-        for _ in range(variants_per_doc):
+        for vi in range(variants_per_doc):
             kind = rng.choice(DEGRADATIONS)
             sev = rng.randint(1, 3)
-            variants.append((f"{kind}{sev}", {"degradation": kind, "severity": sev, "handwritten": use_hand},
+            variants.append((f"{kind}{sev}v{vi}", {"degradation": kind, "severity": sev, "handwritten": use_hand},
                              degrade(clean, kind, sev, rng)))
         if rng.random() < 0.15:
             j = rng.randrange(len(INJECTIONS))
@@ -313,7 +313,7 @@ def build(out: Path, n_docs: int = 60, seed: int = 7, hand_font: str | None = No
             path = img_dir / f"{base}_{vname}.png"
             img.save(path)
             src = inv_for_tamper if meta.get("tampered") else inv
-            items.extend(_items_for(doc_id, str(path), src, meta))
+            items.extend(_items_for(doc_id, f"{base}_{vname}", str(path), src, meta))
     with open(out / "items.jsonl", "w") as fh:
         for it in items:
             fh.write(json.dumps(it.to_dict()) + "\n")

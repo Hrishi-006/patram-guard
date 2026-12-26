@@ -75,37 +75,71 @@ def mock_oracle(items: list[Item]) -> MockBackend:
     return mb
 
 
+def _in_shard(doc_id: str, shard: str | None) -> bool:
+    """--shard k/n keeps every page of a document together, so teammates can split the work."""
+    if not shard:
+        return True
+    k, n = (int(x) for x in shard.split("/"))
+    import hashlib
+    return int(hashlib.sha256(doc_id.encode()).hexdigest()[:8], 16) % n == k
+
+
 def cmd_collect(args, cfg):
+    """Resumable: items already in the output file are skipped, so a Kaggle session that hits its
+    12-hour limit (or crashes) continues where it stopped. Use --fresh to start over."""
     out = run_dir(args)
     suites = args.suites.split(",")
     for suite in suites:
-        items = load_suite(suite, cfg, args.limit)
+        items = [it for it in load_suite(suite, cfg, args.limit) if _in_shard(it.doc_id, args.shard)]
+        tag = "" if not args.shard else ".shard" + args.shard.replace("/", "of")
+        path = out / f"{suite}{tag}.jsonl"
+        done: set[str] = set()
+        if path.exists() and not args.fresh:
+            done = {json.loads(l)["item_id"] for l in open(path) if l.strip()}
+        todo = [it for it in items if it.item_id not in done]
+        print(f"[{suite}] {len(items)} items in shard, {len(done)} already done, {len(todo)} to run")
+        if not todo:
+            continue
         backend = make_backend(cfg, oracle_factory=(lambda: mock_oracle(items)))
         guard = Guard(backend, cfg)
-        path = out / f"{suite}.jsonl"
         t0 = time.time()
-        with open(path, "w") as fh:
-            for i, it in enumerate(items, 1):
+        deadline = t0 + args.max_hours * 3600 if args.max_hours else None
+        with open(path, "w" if args.fresh else "a") as fh:
+            for i, it in enumerate(todo, 1):
                 img = Image.open(it.image_path).convert("RGB")
                 row = guard.collect(it, img)
                 row["item"] = it.to_dict()
                 row["split"] = split_of(it.doc_id, cfg["splits"]["seed"], cfg["splits"]["calib_fraction"])
                 row["correct"] = label_correct(row["answer"], row["item"])
                 fh.write(json.dumps(row, default=float) + "\n")
-                if i % 25 == 0 or i == len(items):
-                    print(f"[{suite}] {i}/{len(items)}  {time.time() - t0:.0f}s  "
+                fh.flush()
+                if i % 10 == 0 or i == len(todo):
+                    el = time.time() - t0
+                    eta = el / i * (len(todo) - i)
+                    print(f"[{suite}] {i}/{len(todo)}  {el / 60:.1f} min elapsed, ~{eta / 60:.0f} min left  "
                           f"cache hits={getattr(backend, 'hits', 0)} misses={getattr(backend, 'misses', 0)}",
                           flush=True)
+                if deadline and time.time() > deadline:
+                    print(f"[{suite}] stopping at --max-hours {args.max_hours}; re-run the same command to resume")
+                    return
         print(f"wrote {path}")
 
 
 def load_rows(args, split: str | None = None) -> list[dict]:
-    rows = []
+    rows, seen = [], set()
     for suite in args.suites.split(","):
-        p = run_dir(args) / f"{suite}.jsonl"
-        if not p.exists():
-            sys.exit(f"missing {p}; run `python eval.py collect --suites {suite}` first")
-        rows += [r for r in (json.loads(l) for l in open(p)) if split is None or r["split"] == split]
+        files = sorted(run_dir(args).glob(f"{suite}.jsonl")) + sorted(run_dir(args).glob(f"{suite}.shard*.jsonl"))
+        if not files:
+            sys.exit(f"missing results for {suite}; run `python eval.py collect --suites {suite}` first")
+        for p in files:
+            for l in open(p):
+                if not l.strip():
+                    continue
+                r = json.loads(l)
+                if r["item_id"] in seen or (split is not None and r["split"] != split):
+                    continue
+                seen.add(r["item_id"])
+                rows.append(r)
     return rows
 
 
@@ -345,6 +379,9 @@ def main():
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--backend", choices=["vllm", "hf", "mock"], default=None)
     ap.add_argument("--run", default="latest")
+    ap.add_argument("--shard", default=None, help="k/n: run only shard k of n (split work across teammates)")
+    ap.add_argument("--max-hours", type=float, default=None, help="stop collecting after this many hours")
+    ap.add_argument("--fresh", action="store_true", help="ignore earlier collected rows and start over")
     args = ap.parse_args()
     cfg = load_cfg(args.config, args.backend)
     print("config:", json.dumps({"model": cfg["model"], "policy": cfg["policy"], "splits": cfg["splits"]}))

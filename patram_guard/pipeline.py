@@ -51,7 +51,8 @@ class Guard:
             return self._page_cache[key]
         ctx: dict = {"transcript": None, "json": {}, "iq": {}}
         if self.sig.get("use_transcript_grounding", True):
-            ctx["transcript"] = self.backend.generate(image, P.TRANSCRIBE, max_new_tokens=2048).text
+            ctx["transcript"] = self.backend.generate(
+                image, P.TRANSCRIBE, max_new_tokens=int(self.sig.get("transcribe_max_tokens", 2048))).text
         if self.sig.get("use_json_extraction", True) and page_fields:
             ctx["json"] = _parse_json(self.backend.generate(image, P.json_extraction(list(page_fields)),
                                                             max_new_tokens=1024).text)

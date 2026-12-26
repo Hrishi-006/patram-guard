@@ -1,0 +1,54 @@
+# Single source of truth for an evaluation run. eval.py prints this at the top of its output.
+
+model:
+  id: bharatgenai/Patram1.5-7B
+  revision: main          # TODO(D1): pin to the exact commit hash after download
+  local_path: /kaggle/tmp/Patram1.5-7B   # downloaded by the notebook (outside /kaggle/working: 20 GB output cap)
+  dtype: auto             # T4/P100 have no bf16 -> float16
+  device_map: auto        # shard across both T4s (fp16 weights ~16 GB > one T4)
+  max_memory_per_gpu: 13GiB   # leave room on each T4 for the image tokens / KV cache
+  quantization: null      # "8bit" fits one GPU but changes outputs; only if fp16 over 2xT4 fails
+  backend: hf            # Kaggle has no Docker, so no patched-vLLM server: use transformers
+  vllm_url: http://localhost:8000
+  vllm_model_name: patram
+  max_new_tokens: 256
+  decoding: greedy       # never change for reported numbers
+
+cache_dir: results/cache   # inside /kaggle/working so it is saved with the notebook output
+
+signals:
+  paraphrases: 2           # extra re-phrased questions per field (consistency votes)
+  use_json_extraction: true
+  transcribe_max_tokens: 1024   # full-page transcription is the most expensive call on a T4
+  use_self_verify: true
+  use_transcript_grounding: true
+  use_crop_reread: false   # STRETCH: enable only if it lifts calibration AUC on the dev slice
+  use_image_quality: true
+
+policy:
+  risk_target: 0.01        # max error rate among accepted answers
+  alpha: 0.05              # 95% Clopper-Pearson upper bound
+  threshold_grid_step: 0.005
+  unreadable_blur_var: 15.0   # variance of Laplacian below this -> abstain(unreadable)
+
+splits:
+  seed: 1234
+  calib_fraction: 0.5      # split by document id, never by question
+
+suites:
+  stress:
+    path: data/stress/items.jsonl
+  cord:
+    hf_id: naver-clova-ix/cord-v2   # CC-BY-4.0; use the official test split
+    split: test
+    limit: 300
+  docvqa:
+    hf_id: lmms-lab/DocVQA          # TODO(D1): verify dataset id + licence; use validation split only
+    config: DocVQA
+    split: validation
+    limit: 500
+
+correctness:
+  # an answer counts as correct only on an exact match after normalisation
+  # (amounts as numbers, dates as ISO, text lower-cased with spaces collapsed)
+  mode: normalized_exact

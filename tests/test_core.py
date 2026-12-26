@@ -115,3 +115,12 @@ def test_calibrator_learns_signal():
     assert p[np.array(y) == 1].mean() > p[np.array(y) == 0].mean() + 0.3
     oof = cal.out_of_fold(rows, np.array(y), groups)
     assert oof.shape == (400,)
+
+
+def test_stress_item_ids_unique(tmp_path):
+    from patram_guard.stress import build
+
+    items = build(tmp_path / "s", n_docs=40, seed=11, variants_per_doc=3)
+    ids = [it.item_id for it in items]
+    assert len(ids) == len(set(ids))
+    assert len({it.image_path for it in items}) == len({it.item_id.split(":")[0] for it in items})

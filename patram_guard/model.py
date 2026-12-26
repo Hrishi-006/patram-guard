@@ -131,18 +131,43 @@ class HFBackend(Backend):
     name = "hf"
 
     def __init__(self, model_id: str = "bharatgenai/Patram1.5-7B", revision: str = "main",
-                 device: str | None = None, token: str | None = None):
+                 token: str | None = None, dtype: str = "auto", device_map: str = "auto",
+                 max_memory_per_gpu: str | None = None, quantization: str | None = None,
+                 local_path: str | None = None):
+        """dtype "auto": bfloat16 on Ampere+ GPUs (A100, L4, 4090), float16 on older GPUs such as
+        Kaggle's T4/P100 (no native bf16), float32 on CPU. device_map "auto" shards the model over all
+        visible GPUs (needed on Kaggle 2x T4: 7.8B params in fp16 is ~16 GB, more than one T4 holds).
+        quantization "8bit"/"4bit" (bitsandbytes) fits one 16 GB GPU but changes outputs: report it."""
         import torch
         from transformers import AutoModelForImageTextToText, AutoProcessor
 
         self.torch = torch
         self.model_id = model_id
-        self.device = device or ("cuda:0" if torch.cuda.is_available() else "cpu")
-        self.processor = AutoProcessor.from_pretrained(model_id, revision=revision,
-                                                       trust_remote_code=True, token=token)
-        self.model = AutoModelForImageTextToText.from_pretrained(
-            model_id, revision=revision, trust_remote_code=True, torch_dtype=torch.bfloat16,
-            device_map=self.device, token=token).eval()
+        if dtype == "auto":
+            if torch.cuda.is_available():
+                major, _ = torch.cuda.get_device_capability(0)
+                self.dtype = torch.bfloat16 if major >= 8 else torch.float16
+            else:
+                self.dtype = torch.float32
+        else:
+            self.dtype = getattr(torch, dtype)
+        src = local_path or model_id
+        kw: dict[str, Any] = {"trust_remote_code": True, "torch_dtype": self.dtype, "token": token}
+        if not local_path:
+            kw["revision"] = revision
+        if torch.cuda.is_available():
+            kw["device_map"] = device_map
+            if max_memory_per_gpu:
+                kw["max_memory"] = {i: max_memory_per_gpu for i in range(torch.cuda.device_count())}
+        if quantization in ("8bit", "4bit"):
+            from transformers import BitsAndBytesConfig
+            kw["quantization_config"] = (BitsAndBytesConfig(load_in_8bit=True) if quantization == "8bit" else
+                                         BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_compute_dtype=self.dtype))
+        self.processor = AutoProcessor.from_pretrained(src, trust_remote_code=True, token=token,
+                                                       **({} if local_path else {"revision": revision}))
+        self.model = AutoModelForImageTextToText.from_pretrained(src, **kw).eval()
+        print(f"[HFBackend] loaded {src} dtype={self.dtype} quantization={quantization} "
+              f"device_map={getattr(self.model, 'hf_device_map', None) and 'sharded' or self.model.device}")
 
     def _build_messages(self, image, prompt, answer: str | None = None):
         # TODO(D1): verify against examples/hf_examples.py
@@ -156,7 +181,14 @@ class HFBackend(Backend):
         inputs = self.processor.apply_chat_template(
             messages, add_generation_prompt=add_generation_prompt, tokenize=True,
             return_dict=True, return_tensors="pt")
-        return {k: (v.to(self.model.device) if hasattr(v, "to") else v) for k, v in inputs.items()}
+        out = {}
+        for k, v in inputs.items():
+            if hasattr(v, "to"):
+                v = v.to(self.model.device)
+                if self.torch.is_floating_point(v):
+                    v = v.to(self.dtype)      # pixel values must match the model dtype (fp16 on T4)
+            out[k] = v
+        return out
 
     def generate(self, image, prompt, max_new_tokens=256):
         torch = self.torch
@@ -390,7 +422,10 @@ def make_backend(cfg: dict, oracle_factory: Callable[[], MockBackend] | None = N
         inner: Backend = VLLMBackend(m["vllm_url"], m.get("vllm_model_name", "patram"), model_id=m["id"])
     elif kind == "hf":
         import os
-        inner = HFBackend(m["id"], m.get("revision", "main"), token=os.environ.get("HF_TOKEN"))
+        inner = HFBackend(m["id"], m.get("revision", "main"), token=os.environ.get("HF_TOKEN"),
+                          dtype=m.get("dtype", "auto"), device_map=m.get("device_map", "auto"),
+                          max_memory_per_gpu=m.get("max_memory_per_gpu"),
+                          quantization=m.get("quantization"), local_path=m.get("local_path"))
     elif kind == "mock":
         inner = oracle_factory() if oracle_factory else MockBackend()
     else:

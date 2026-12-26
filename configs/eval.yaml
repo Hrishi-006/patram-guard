@@ -8,12 +8,15 @@ model:
   vllm_model_name: patram
   max_new_tokens: 256
   decoding: greedy       # never change for reported numbers
+  dtype: auto            # bf16 on Ampere+, fp16 on T4/P100
+  device_map: auto
 
 cache_dir: results/cache   # every model call is cached here, keyed by image hash + prompt
 
 signals:
   paraphrases: 2           # extra re-phrased questions per field (consistency votes)
   use_json_extraction: true
+  transcribe_max_tokens: 2048
   use_self_verify: true
   use_transcript_grounding: true
   use_crop_reread: false   # STRETCH: enable only if it lifts calibration AUC on the dev slice

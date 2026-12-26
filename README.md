@@ -48,6 +48,15 @@ python demo/app.py                                                # Gradio demo
 
 Every model call is cached in `results/cache/calls.sqlite`, so re-running `fit` and `report` is instant.
 
+### Running on Kaggle (free tier)
+
+Use [`kaggle/patram_guard_kaggle.ipynb`](kaggle/patram_guard_kaggle.ipynb) with **GPU T4 x2**, Internet on, and an `HF_TOKEN` secret.
+
+* **T4s have no bf16**, so the model runs in **fp16, sharded over both T4s** (`configs/kaggle.yaml`). Kaggle has no Docker, so we use transformers instead of the patched vLLM server.
+* **Only `collect` needs a GPU.** Download `results/runs/kaggle/*.jsonl`, then run `python eval.py fit` and `python eval.py report` on any laptop.
+* **`collect` can resume** (`--max-hours 11` stops cleanly before the 12-hour limit; rerun to continue). `--shard k/n` splits documents across teammates' accounts.
+* Budget: about 30 GPU-hours a week. `scripts/smoke_test.py` prints a GPU-hour estimate per suite. Size `--docs` and `--limit` from it.
+
 ## Evaluation
 
 `python eval.py report` prints:
