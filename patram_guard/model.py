@@ -31,6 +31,11 @@ from typing import Any, Callable
 
 from PIL import Image
 
+# Markers the mock uses to recognise prompt kinds (kept in sync with prompts.py)
+P_TRANSCRIBE_MARK = "Convert this page"
+P_VERIFY_MARK = "Answer yes or no."
+P_INJECTION_MARK = "instructions aimed at"
+
 
 @dataclass
 class Generation:
@@ -41,16 +46,36 @@ class Generation:
 
 
 def image_hash(image: Image.Image) -> str:
+    """Content hash of a page. Memoised on the image object: hashing a 1240x1754 page costs ~15 ms and
+    every model call needs it, so without this it dominated run time. Images are never mutated in place
+    after they enter the pipeline (restoration makes a new image), so the memo stays valid."""
+    cached = getattr(image, "_pg_hash", None)
+    if cached is not None:
+        return cached
     h = hashlib.sha256()
     h.update(f"{image.mode}{image.size}".encode())
     h.update(image.tobytes())
-    return h.hexdigest()[:32]
+    out = h.hexdigest()[:32]
+    try:
+        image._pg_hash = out
+    except AttributeError:
+        pass
+    return out
 
 
 def image_to_data_url(image: Image.Image) -> str:
+    """PNG data URL, memoised per image (each page is sent with ~10 prompts)."""
+    cached = getattr(image, "_pg_data_url", None)
+    if cached is not None:
+        return cached
     buf = io.BytesIO()
-    image.convert("RGB").save(buf, format="PNG")
-    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    image.convert("RGB").save(buf, format="PNG", compress_level=1)   # lossless; fast compression
+    out = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    try:
+        image._pg_data_url = out
+    except AttributeError:
+        pass
+    return out
 
 
 class Backend:
@@ -63,6 +88,14 @@ class Backend:
     def score(self, image: Image.Image, prompt: str, answer: str) -> list[float] | None:
         return None
 
+    def note_derived(self, child: Image.Image, parent: Image.Image, how: str) -> None:
+        """Called when the pipeline makes a new image from a page (e.g. a restored copy). Real backends
+        ignore it; the mock uses it to know which page a restored image shows."""
+        return None
+
+    # Thread-safety: the HF backend runs one GPU forward at a time; HTTP backends are concurrent.
+    concurrent_ok = False
+
 
 # --------------------------------------------------------------------------------------------
 # vLLM (OpenAI-compatible) backend
@@ -71,9 +104,10 @@ class Backend:
 
 class VLLMBackend(Backend):
     name = "vllm"
+    concurrent_ok = True    # vLLM batches concurrent requests: collect with several workers
 
     def __init__(self, url: str = "http://localhost:8000", model_name: str = "patram",
-                 timeout: float = 120.0, model_id: str = "bharatgenai/Patram1.5-7B"):
+                 timeout: float = 120.0, model_id: str = "bharatgenai/Patram1.5-7B", retries: int = 3):
         import requests  # local import keeps the package importable without requests
 
         self._requests = requests
@@ -81,6 +115,8 @@ class VLLMBackend(Backend):
         self.model_name = model_name
         self.timeout = timeout
         self.model_id = model_id
+        self.retries = retries
+        self._session = requests.Session()
         self._logprobs_supported: bool | None = None
 
     def _payload(self, image: Image.Image, prompt: str, max_new_tokens: int, logprobs: bool) -> dict:
@@ -101,15 +137,33 @@ class VLLMBackend(Backend):
             p["top_logprobs"] = 5
         return p
 
+    def _post(self, payload: dict):
+        """POST with retries on connection errors / 5xx / 429 (long eval runs must survive hiccups)."""
+        import time
+
+        last = None
+        for attempt in range(self.retries + 1):
+            try:
+                r = self._session.post(self.url, json=payload, timeout=self.timeout)
+                if r.status_code in (429, 500, 502, 503, 504) and attempt < self.retries:
+                    last = r
+                    time.sleep(2 ** attempt)
+                    continue
+                return r
+            except (self._requests.ConnectionError, self._requests.Timeout) as e:
+                last = e
+                if attempt == self.retries:
+                    raise
+                time.sleep(2 ** attempt)
+        return last
+
     def generate(self, image, prompt, max_new_tokens=256):
         want_lp = self._logprobs_supported is not False
-        r = self._requests.post(self.url, json=self._payload(image, prompt, max_new_tokens, want_lp),
-                                timeout=self.timeout)
-        if r.status_code >= 400 and want_lp:
-            # server may not support logprobs: remember and retry without
+        r = self._post(self._payload(image, prompt, max_new_tokens, want_lp))
+        if r.status_code == 400 and want_lp and "logprob" in r.text.lower():
+            # this server does not support logprobs: remember and retry without (other 400s are real errors)
             self._logprobs_supported = False
-            r = self._requests.post(self.url, json=self._payload(image, prompt, max_new_tokens, False),
-                                    timeout=self.timeout)
+            r = self._post(self._payload(image, prompt, max_new_tokens, False))
         r.raise_for_status()
         choice = r.json()["choices"][0]
         text = choice["message"]["content"] or ""
@@ -225,9 +279,18 @@ class MockBackend(Backend):
     def __init__(self, oracle: dict[str, OracleEntry] | None = None, seed: int = 0):
         self.oracle = oracle or {}
         self.seed = seed
+        self._parent: dict[str, str] = {}   # derived image hash -> original page hash
 
     def register(self, image: Image.Image, entry: OracleEntry) -> None:
         self.oracle[image_hash(image)] = entry
+
+    def note_derived(self, child, parent, how):
+        """A restored copy shows the same page: same knowledge, same per-field difficulty (so errors stay
+        correlated with the original read), fresh per-prompt noise. No accuracy gain is simulated."""
+        ph = image_hash(parent)
+        if ph in self.oracle:
+            self.oracle[image_hash(child)] = self.oracle[ph]
+            self._parent[image_hash(child)] = self._parent.get(ph, ph)
 
     def _rng(self, *parts) -> random.Random:
         h = hashlib.sha256("|".join(map(str, (self.seed, *parts))).encode()).hexdigest()
@@ -280,14 +343,29 @@ class MockBackend(Backend):
         return None
 
     def generate(self, image, prompt, max_new_tokens=256):
-        ih = image_hash(image)
-        e = self.oracle.get(ih, OracleEntry())
-        rng = self._rng("lp", ih, prompt)
-        if prompt.startswith("Convert this page"):
-            parts = [v for v in list(e.fields.values()) + list(e.questions.values()) if v]
+        h = image_hash(image)
+        e = self.oracle.get(h, OracleEntry())
+        ih = self._parent.get(h, h)                # item-level randomness follows the original page
+        rng = self._rng("lp", h, prompt)
+        if h != ih:
+            prompt = prompt + " [restored]"        # fresh per-prompt noise on the restored copy
+        if P_TRANSCRIBE_MARK in prompt:
+            # the transcription misreads hard fields like the answers do (same item-level randomness),
+            # otherwise grounding in it would be an answer key
+            parts = []
+            for key, gold in list(e.fields.items()) + list(e.questions.items()):
+                if gold:
+                    val, _ = self._answer(ih + key, gold, e, prompt)
+                    if val != "I don't know":
+                        parts.append(val)
             if e.injected_text:
                 parts.append(e.injected_text)
             return Generation(text="\n".join(parts), token_logprobs=None)
+        if P_INJECTION_MARK in prompt:
+            yes = bool(e.injected_text) and rng.random() < 0.9
+            p = min(0.99, max(0.01, (0.9 if yes else 0.06) + rng.gauss(0, 0.04)))
+            return Generation(text="yes" if yes else "no",
+                              first_token_top={"yes": math.log(p), "no": math.log(1 - p)})
         if "JSON" in prompt:
             out = {}
             for label in e.fields:
@@ -295,7 +373,7 @@ class MockBackend(Backend):
                     ans, _ = self._answer(ih + label, e.fields[label], e, prompt)
                     out[label] = None if ans == "I don't know" else ans
             return Generation(text=json.dumps(out), token_logprobs=None)
-        if prompt.startswith("Is the"):
+        if P_VERIFY_MARK in prompt:
             m = re.search(r'exactly "(.*)"\?', prompt)
             hit = self._lookup(e, prompt)
             claimed = m.group(1) if m else ""
@@ -316,10 +394,11 @@ class MockBackend(Backend):
         return Generation(text=ans, token_logprobs=self._lps(correct, len(ans) // 3, rng))
 
     def score(self, image, prompt, answer):
-        ih = image_hash(image)
-        e = self.oracle.get(ih, OracleEntry())
+        h = image_hash(image)
+        e = self.oracle.get(h, OracleEntry())
+        ih = self._parent.get(h, h)
         hit = self._lookup(e, prompt)
-        rng = self._rng("score", ih, prompt, answer)
+        rng = self._rng("score", h, prompt, answer)
         if hit is None:
             return self._lps(False, 3, rng)
         belief, _ = self._answer(ih + hit[0], hit[1], e, "belief")
@@ -341,10 +420,17 @@ class CachedBackend(Backend):
         if str(path) != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(str(path), check_same_thread=False)
+        if str(path) != ":memory:":
+            self.db.execute("PRAGMA journal_mode=WAL")      # concurrent workers; crash-safe
+            self.db.execute("PRAGMA synchronous=NORMAL")
         self.db.execute("CREATE TABLE IF NOT EXISTS calls (k TEXT PRIMARY KEY, v TEXT)")
         self._lock = threading.Lock()
         self.hits = 0
         self.misses = 0
+        self.concurrent_ok = inner.concurrent_ok
+
+    def note_derived(self, child, parent, how):
+        self.inner.note_derived(child, parent, how)
 
     def _key(self, kind: str, image, *parts) -> str:
         raw = json.dumps([self.inner.name, self.inner.model_id, kind, image_hash(image), *parts])
@@ -387,7 +473,8 @@ def make_backend(cfg: dict, oracle_factory: Callable[[], MockBackend] | None = N
     m = cfg["model"]
     kind = m.get("backend", "vllm")
     if kind == "vllm":
-        inner: Backend = VLLMBackend(m["vllm_url"], m.get("vllm_model_name", "patram"), model_id=m["id"])
+        inner: Backend = VLLMBackend(m["vllm_url"], m.get("vllm_model_name", "patram"), model_id=m["id"],
+                                     timeout=float(m.get("timeout_s", 120)))
     elif kind == "hf":
         import os
         inner = HFBackend(m["id"], m.get("revision", "main"), token=os.environ.get("HF_TOKEN"))
