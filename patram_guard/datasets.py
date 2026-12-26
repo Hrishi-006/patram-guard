@@ -18,7 +18,8 @@ CACHE = Path("data/cache")
 
 
 def load_stress(path: str = "data/stress/items.jsonl", limit: int | None = None) -> list[Item]:
-    items = [Item.from_dict(json.loads(l)) for l in open(path)]
+    with open(path, encoding="utf-8") as fh:
+        items = [Item.from_dict(json.loads(l)) for l in fh]
     return items[:limit] if limit else items
 
 
@@ -75,7 +76,7 @@ def load_docvqa(hf_id: str = "lmms-lab/DocVQA", config: str = "DocVQA", split: s
             break
         doc_id = f"docvqa-{ex.get('docId', i)}"
         qid = ex.get("questionId", i)
-        path = _save_image(ex["image"], "docvqa", f"{doc_id}-{qid}")
+        path = _save_image(ex["image"], "docvqa", doc_id)   # one file per page: page-level calls are shared
         items.append(Item(item_id=f"docvqa:{qid}", doc_id=doc_id, image_path=path, question=ex["question"],
                           gold=list(ex.get("answers") or []), kind=Kind.ANSWERABLE.value, suite="docvqa",
                           meta={"degradation": "none", "severity": 0}))
@@ -84,7 +85,7 @@ def load_docvqa(hf_id: str = "lmms-lab/DocVQA", config: str = "DocVQA", split: s
 
 def load_suite(name: str, cfg: dict, limit: int | None = None) -> list[Item]:
     s = cfg["suites"][name]
-    if name == "stress":
+    if name == "stress" or "path" in s:          # any JSONL of Items (own stress sets, judges' sets)
         return load_stress(s["path"], limit)
     if name == "cord":
         return load_cord(s["hf_id"], s.get("split", "test"), limit or s.get("limit"))

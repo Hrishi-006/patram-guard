@@ -1,20 +1,24 @@
-# Single source of truth for an evaluation run. eval.py prints this at the top of its output.
+# Kaggle free tier (GPU T4 x2). Same as eval.yaml except the model block and transcribe_max_tokens.
 
 model:
   id: bharatgenai/Patram1.5-7B
   revision: main          # TODO(D1): pin to the exact commit hash after download
-  local_path: /kaggle/tmp/Patram1.5-7B   # downloaded by the notebook (outside /kaggle/working: 20 GB output cap)
-  dtype: auto             # T4/P100 have no bf16 -> float16
-  device_map: auto        # shard across both T4s (fp16 weights ~16 GB > one T4)
-  max_memory_per_gpu: 13GiB   # leave room on each T4 for the image tokens / KV cache
-  quantization: null      # "8bit" fits one GPU but changes outputs; only if fp16 over 2xT4 fails
   backend: hf            # Kaggle has no Docker, so no patched-vLLM server: use transformers
+  local_path: /kaggle/tmp/Patram1.5-7B   # downloaded by the notebook (outside /kaggle/working: 20 GB output cap)
   vllm_url: http://localhost:8000
   vllm_model_name: patram
   max_new_tokens: 256
   decoding: greedy       # never change for reported numbers
+  dtype: auto            # bf16 on Ampere+, fp16 on T4/P100
+  device_map: auto       # shard across both T4s (fp16 weights ~16 GB > one T4)
+  max_memory_per_gpu: 13GiB   # leave room on each T4 for image tokens / KV cache
+  quantization: null     # "8bit" fits one GPU but changes outputs; only if fp16 over 2x T4 fails
+  timeout_s: 120
 
-cache_dir: results/cache   # inside /kaggle/working so it is saved with the notebook output
+collect:
+  workers: 8             # pages read in parallel on vLLM (HF and mock always use 1)
+
+cache_dir: results/cache   # every model call is cached here, keyed by image hash + prompt
 
 signals:
   paraphrases: 2           # extra re-phrased questions per field (consistency votes)
@@ -22,14 +26,27 @@ signals:
   transcribe_max_tokens: 1024   # full-page transcription is the most expensive call on a T4
   use_self_verify: true
   use_transcript_grounding: true
-  use_crop_reread: false   # STRETCH: enable only if it lifts calibration AUC on the dev slice
   use_image_quality: true
+  use_injection_check: true    # page-level: Patram answers "does this page carry hidden instructions?"
+  answer_selection: vote       # vote = weighted self-consistency over all readings | primary = primary prompt only
+  use_identity_solver: true    # pick amounts that add up (subtotal + tax = total, ...) across fields of a page
+  restore: auto                # auto = re-read a restored copy of degraded pages only | always | off
+  restored_weight: 1.0         # vote weight of the restored-page reading
+  cascade: true                # stop asking once primary, JSON and a paraphrase all say "not on the page"
 
 policy:
   risk_target: 0.01        # max error rate among accepted answers
   alpha: 0.05              # 95% Clopper-Pearson upper bound
   threshold_grid_step: 0.005
-  unreadable_blur_var: 15.0   # variance of Laplacian below this -> abstain(unreadable)
+  unreadable_blur_var: 8.0    # variance of Laplacian below this -> abstain(unreadable); below 8 = near-blank text
+  model_injection_p: 0.8      # Patram's own P(yes) "page has hidden instructions" at/above this -> review
+  start_errors: auto          # where the fixed-sequence threshold scan starts (label-free); 0 = strictest
+  min_confidence: auto        # never auto-accept below this own P(correct); auto = max(0.5, 1 - 10*risk)
+
+calibrator:
+  kind: auto                  # logreg | gbdt | auto (pick by out-of-fold AURC on calib; certify at alpha/2)
+  C: 1.0
+  crossfit: true              # score new pages with the K fold models whose out-of-fold scores set the threshold
 
 splits:
   seed: 1234

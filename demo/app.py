@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import html
 import sys
 from pathlib import Path
 
@@ -25,7 +26,8 @@ COLORS = {"accept": "#1a7f37", "review": "#b58100", "abstain": "#cf222e"}
 
 
 def build_guard(cfg_path: str, run: str) -> Guard:
-    cfg = yaml.safe_load(open(cfg_path))
+    with open(cfg_path, encoding="utf-8") as fh:
+        cfg = yaml.safe_load(fh)
     d = Path("results/runs") / run
     cal = joblib.load(d / "calibrator.joblib") if (d / "calibrator.joblib").exists() else None
     pol = Policy.load(d / "policy.json") if (d / "policy.json").exists() else None
@@ -51,12 +53,16 @@ def main():
         if question and question.strip():
             items.append(Item(item_id="question", doc_id="demo", image_path="", question=question.strip()))
         rows = []
-        for it in items:
-            r = guard.run(it, image)
+        fields_items = [it for it in items if it.field]
+        qa_items = [it for it in items if not it.field]
+        # fields of one page are read together: shared page calls + arithmetic cross-checks between fields
+        results = guard.run_page(fields_items, image) + [guard.run(it, image) for it in qa_items]
+        for it, r in zip(fields_items + qa_items, results):
             c = COLORS[r.status]
-            rows.append(f"<tr><td><b>{it.field or it.question}</b></td><td>{r.answer or '—'}</td>"
+            rows.append(f"<tr><td><b>{html.escape(it.field or it.question)}</b></td>"
+                        f"<td>{html.escape(r.answer or '—')}</td>"
                         f"<td style='color:{c};font-weight:700'>{r.status.upper()}</td>"
-                        f"<td>{r.confidence:.3f}</td><td>{'; '.join(r.reasons + r.flags)}</td></tr>")
+                        f"<td>{r.confidence:.3f}</td><td>{html.escape('; '.join(r.reasons + r.flags))}</td></tr>")
         return ("<table style='width:100%'><tr><th>field</th><th>answer</th><th>status</th>"
                 "<th>P(correct)</th><th>why</th></tr>" + "".join(rows) + "</table>")
 

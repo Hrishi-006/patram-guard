@@ -19,3 +19,8 @@ results/runs/
 # local smoke-test output
 results/smoke_invoice.png
 .DS_Store
+
+# extra generated stress sets and local experiment artefacts
+data/stress_*/
+results/*_log.txt
+results/cfg_*.yaml
