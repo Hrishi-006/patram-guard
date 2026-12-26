@@ -28,7 +28,7 @@ from PIL import Image
 
 from patram_guard import prompts as P
 from patram_guard.calibrate import FEATURE_GROUPS, FEATURES, Calibrator, choose_threshold
-from patram_guard.datasets import load_suite, split_of
+from patram_guard.datasets import item_split, load_suite
 from patram_guard.metrics import (breakdown, ece, fmt_pct, label_correct, native_correct, risk_coverage,
                                   summarize)
 from patram_guard.model import MockBackend, OracleEntry, make_backend
@@ -47,7 +47,7 @@ def load_cfg(path: str, backend: str | None) -> dict:
 
 
 def run_dir(args) -> Path:
-    d = Path("results/runs") / args.run
+    d = Path(getattr(args, "run_root", "results/runs")) / args.run
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -154,7 +154,7 @@ def cmd_collect(args, cfg):
             rows = guard.collect_page(page_items, img)
             for row, it in zip(rows, page_items):
                 row["item"] = it.to_dict()
-                row["split"] = split_of(it.doc_id, seed, frac)
+                row["split"] = item_split(it, seed, frac)
                 row["correct"] = label_correct(row["answer"], row["item"])
                 rv = row["evidence"].get("restored_value")
                 row["restored_correct"] = (None if not row["evidence"].get("restore_ops")
@@ -532,6 +532,8 @@ def main():
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--backend", choices=["vllm", "hf", "mock"], default=None)
     ap.add_argument("--run", default="latest")
+    ap.add_argument("--run-root", default="results/runs",
+                    help="folder holding the runs; results/final = the frozen rows behind our reported numbers")
     ap.add_argument("--shard", default=None, help="k/n: run only shard k of n (split work across teammates)")
     ap.add_argument("--max-hours", type=float, default=None, help="stop collecting after this many hours")
     ap.add_argument("--fresh", action="store_true", help="ignore earlier collected rows and start over")

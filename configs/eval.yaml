@@ -53,11 +53,15 @@ suites:
   stress:
     path: data/stress/items.jsonl
   cord:
-    hf_id: naver-clova-ix/cord-v2   # CC-BY-4.0; use the official test split
+    hf_id: naver-clova-ix/cord-v2   # CC-BY-4.0
+    revision: 7f0115a4b758a71d6473b8d085751692da2fef98
+    calib_split: validation  # fits the calibrator and threshold; the test split is only ever scored
+    calib_limit: 100
     split: test
-    limit: 300
+    limit: 100
   docvqa:
-    hf_id: lmms-lab/DocVQA          # TODO(D1): verify dataset id + licence; use validation split only
+    hf_id: lmms-lab-encoder/DocVQA  # formerly lmms-lab/DocVQA; validation split only
+    revision: 539088ef8a8ada01ac8e2e6d4e372586748a265e
     config: DocVQA
     split: validation
     limit: 500

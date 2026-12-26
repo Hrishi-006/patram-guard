@@ -2,14 +2,18 @@
 
 Licences (check before publishing results; listed in README):
   CORD v2  - CC-BY-4.0 (naver-clova-ix/cord-v2)
-  DocVQA   - research use; validation split only (test answers are hidden). TODO(D1): verify HF id/licence.
-  SROIE / FUNSD - TODO: verify licences before adding.
+  DocVQA   - lmms-lab-encoder/DocVQA (the mirror's card says Apache-2.0; the original DocVQA terms are for
+             research use). Validation split only: test answers are hidden.
+
+Benchmark test data is never used to fit anything: CORD is calibrated on its validation split and scored on
+its test split. The stress set and DocVQA validation are divided by document id instead.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 
 from .types import Item, Kind
@@ -41,35 +45,49 @@ CORD_FIELDS = {  # gt_parse path -> our field name
 }
 
 
-def load_cord(hf_id: str = "naver-clova-ix/cord-v2", split: str = "test", limit: int | None = 300) -> list[Item]:
+def _cord_value(gt: dict, sec: str, key: str) -> str | None:
+    block = gt.get(sec)
+    if isinstance(block, list):                       # a few receipts annotate a section as a list
+        block = next((x for x in block if isinstance(x, dict) and x.get(key)), None)
+    val = block.get(key) if isinstance(block, dict) else None
+    if isinstance(val, list):
+        val = val[0] if val else None
+    val = re.sub(r"^[\s:*]+", "", str(val or "")).strip()   # stray symbols: ":9,000", "*110000"
+    return None if val in ("", "-") else val                # "-" is printed when there is no value
+
+
+def load_cord(hf_id: str = "naver-clova-ix/cord-v2", split: str = "test", limit: int | None = 100,
+              calib_split: str = "validation", calib_limit: int | None = 100, revision: str | None = None) -> list[Item]:
+    """Receipts from `calib_split` fit the calibrator and threshold; receipts from `split` are only scored."""
     from datasets import load_dataset
 
-    ds = load_dataset(hf_id, split=split)
+    if calib_split == split:
+        raise ValueError("CORD: calibration and test must be different official splits")
     items: list[Item] = []
     page_fields = list(CORD_FIELDS.values())
-    for i, ex in enumerate(ds):
-        if limit and i >= limit:
-            break
-        gt = json.loads(ex["ground_truth"])["gt_parse"]
-        doc_id = f"cord-{split}-{i}"
-        path = _save_image(ex["image"], "cord", doc_id)
-        for (sec, key), name in CORD_FIELDS.items():
-            val = (gt.get(sec) or {}).get(key) if isinstance(gt.get(sec), dict) else None
-            if isinstance(val, list):
-                val = val[0] if val else None
-            gold = [str(val)] if val not in (None, "") else []
-            items.append(Item(item_id=f"{doc_id}:{name}", doc_id=doc_id, image_path=path,
-                              question=f"What is the {name.replace('_', ' ')}?", field=name, field_type="amount",
-                              gold=gold, kind=Kind.ANSWERABLE.value if gold else Kind.UNANSWERABLE.value,
-                              suite="cord", meta={"page_fields": page_fields, "degradation": "none", "severity": 0}))
+    for hf_split, side, n in ((calib_split, "calib", calib_limit), (split, "test", limit)):
+        for i, ex in enumerate(load_dataset(hf_id, split=hf_split, revision=revision)):
+            if n is not None and i >= n:
+                break
+            gt = json.loads(ex["ground_truth"])["gt_parse"]
+            doc_id = f"cord-{hf_split}-{i}"
+            path = _save_image(ex["image"], "cord", doc_id)
+            for (sec, key), name in CORD_FIELDS.items():
+                val = _cord_value(gt, sec, key)
+                items.append(Item(item_id=f"{doc_id}:{name}", doc_id=doc_id, image_path=path,
+                                  question=f"What is the {name.replace('_', ' ')}?", field=name,
+                                  field_type="amount", gold=[val] if val else [],
+                                  kind=Kind.ANSWERABLE.value if val else Kind.UNANSWERABLE.value, suite="cord",
+                                  meta={"page_fields": page_fields, "degradation": "none", "severity": 0,
+                                        "split": side}))
     return items
 
 
-def load_docvqa(hf_id: str = "lmms-lab/DocVQA", config: str = "DocVQA", split: str = "validation",
-                limit: int | None = 500) -> list[Item]:
+def load_docvqa(hf_id: str = "lmms-lab-encoder/DocVQA", config: str = "DocVQA", split: str = "validation",
+                limit: int | None = 500, revision: str | None = None) -> list[Item]:
     from datasets import load_dataset
 
-    ds = load_dataset(hf_id, config, split=split)
+    ds = load_dataset(hf_id, config, split=split, revision=revision, streaming=True)   # full set is ~10 GB
     items = []
     for i, ex in enumerate(ds):
         if limit and i >= limit:
@@ -88,11 +106,17 @@ def load_suite(name: str, cfg: dict, limit: int | None = None) -> list[Item]:
     if name == "stress" or "path" in s:          # any JSONL of Items (own stress sets, judges' sets)
         return load_stress(s["path"], limit)
     if name == "cord":
-        return load_cord(s["hf_id"], s.get("split", "test"), limit or s.get("limit"))
+        return load_cord(s["hf_id"], s.get("split", "test"), limit or s.get("limit"),
+                         s.get("calib_split", "validation"), limit or s.get("calib_limit"), s.get("revision"))
     if name == "docvqa":
         return load_docvqa(s["hf_id"], s.get("config", "DocVQA"), s.get("split", "validation"),
-                           limit or s.get("limit"))
+                           limit or s.get("limit"), s.get("revision"))
     raise ValueError(f"unknown suite {name}")
+
+
+def item_split(item: Item, seed: int, calib_fraction: float) -> str:
+    """Official benchmark splits win; otherwise split by document id."""
+    return item.meta.get("split") or split_of(item.doc_id, seed, calib_fraction)
 
 
 def split_of(doc_id: str, seed: int, calib_fraction: float) -> str:
