@@ -15,7 +15,7 @@ class Policy:
     threshold: float = math.inf          # accept if P(correct) >= threshold (inf = never accept)
     risk_target: float = 0.01
     alpha: float = 0.05
-    unreadable_blur_var: float = 15.0
+    unreadable_blur_var: float = 8.0
     model_injection_p: float = 0.8       # Patram's own "page has hidden instructions" P(yes) -> review
 
     def save(self, path: str | Path) -> None:

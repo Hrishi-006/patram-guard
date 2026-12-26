@@ -65,7 +65,7 @@ class Guard:
         self.calibrator = calibrator
         pc = cfg.get("policy", {})
         self.policy = policy or Policy(risk_target=pc.get("risk_target", 0.01), alpha=pc.get("alpha", 0.05),
-                                       unreadable_blur_var=pc.get("unreadable_blur_var", 15.0),
+                                       unreadable_blur_var=pc.get("unreadable_blur_var", 8.0),
                                        model_injection_p=pc.get("model_injection_p", 0.8))
         self._page_cache: OrderedDict[str, dict] = OrderedDict()
         self._lock = threading.Lock()

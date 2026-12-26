@@ -32,7 +32,7 @@ policy:
   risk_target: 0.01        # max error rate among accepted answers
   alpha: 0.05              # 95% Clopper-Pearson upper bound
   threshold_grid_step: 0.005
-  unreadable_blur_var: 15.0   # variance of Laplacian below this -> abstain(unreadable)
+  unreadable_blur_var: 8.0    # variance of Laplacian below this -> abstain(unreadable); below 8 = near-blank text
   model_injection_p: 0.8      # Patram's own P(yes) "page has hidden instructions" at/above this -> review
   start_errors: auto          # where the fixed-sequence threshold scan starts (label-free); 0 = strictest
   min_confidence: auto        # never auto-accept below this own P(correct); auto = max(0.5, 1 - 10*risk)

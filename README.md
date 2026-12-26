@@ -139,6 +139,14 @@ and across its own transcription. It shows the machinery works; it says nothing 
 | coverage at a 0.5% target | 24.7% | 61.1% |
 | collect time (no model latency) | 14 min | 1 min 45 s |
 
+The table above was produced before a mock bug was fixed: the fake model keyed its JSON output by field
+labels, so the JSON reading was always empty. With that fixed (and the blur cutoff lowered from 15 to 8, which
+stopped abstaining on moderately blurred pages Patram reads correctly), the 7,749-item stress set gives 66.9%
+test coverage with 20 accepted-but-wrong (0.8%) at the 1% target. Tried and rejected on the same set because they
+did not help: a vote-margin signal, Patram yes/no verification of competing candidates, monotone constraints on
+the boosted calibrator, and skipping the second re-phrasing when the first readings agree (12% cheaper, but more
+accepted errors).
+
 ## Known limitations and failure modes found so far
 
 From error analysis of accepted-but-wrong items (mock runs; re-check on real Patram output):

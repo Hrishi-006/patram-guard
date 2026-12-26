@@ -367,11 +367,16 @@ class MockBackend(Backend):
             return Generation(text="yes" if yes else "no",
                               first_token_top={"yes": math.log(p), "no": math.log(1 - p)})
         if "JSON" in prompt:
+            # answer with the schema KEYS the prompt asks for ("total"), not the labels ("grand total amount")
+            m = re.search(r"Field meanings: (.*)\.\s*$", prompt)
+            pairs = [kv.split(": ", 1) for kv in m.group(1).split("; ")] if m else []
             out = {}
-            for label in e.fields:
-                if label in prompt:
+            for key, label in pairs:
+                if label in e.fields:
                     ans, _ = self._answer(ih + label, e.fields[label], e, prompt)
-                    out[label] = None if ans == "I don't know" else ans
+                    out[key] = None if ans == "I don't know" else ans
+                else:
+                    out[key] = None
             return Generation(text=json.dumps(out), token_logprobs=None)
         if P_VERIFY_MARK in prompt:
             m = re.search(r'exactly "(.*)"\?', prompt)
