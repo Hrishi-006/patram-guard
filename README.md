@@ -26,6 +26,8 @@ answer on the page, no amount from a tampered invoice, and nothing from a page w
 1%, so at that setting the guard refuses to accept anything automatically. At a 5% limit it accepts 44.0%, and 98.6%
 of those are right (3 wrong of 220). [Details](#cord-receipts).
 
+Read the [two-page write-up](docs/PatramGuard_WriteUp.pdf) for the short version.
+
 See it without a GPU: open [`demo/replay.html`](demo/replay.html). Reproduce both results in about a minute:
 
 ```bash
@@ -176,6 +178,11 @@ predict.py        run the guard on your own images, PDFs or folders
 demo/replay.html  recorded results on six test pages, no GPU needed (rebuild: demo/build_replay.py)
 demo/app.py       live Gradio demo (needs a GPU)
 scripts/          GPU setup + Day-1 smoke test
+configs/          pinned settings: eval.yaml (vLLM), kaggle.yaml (2x T4, used for the reported results)
+kaggle/           notebook for the free Kaggle GPUs
+results/final/    evidence for both suites: Patram's readings, frozen policy, report, every test decision
+docs/             two-page write-up (PDF and its HTML source) and the video script
+tests/            unit and pipeline tests (pytest -q)
 ```
 
 ## Results in detail
