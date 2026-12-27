@@ -32,7 +32,7 @@ from .policy import Policy, decide
 from .restore import needs_restore, restore
 from .signals.image_quality import image_quality
 from .signals.text_checks import agreement, grounding, injection, logit, logprob_features, p_yes, weighted_choice
-from .signals.validators import (IDENTITIES, check_format, cross_check, cross_check_soft, solve_identities,
+from .signals.validators import (IDENTITIES, check_format, cross_check, cross_check_soft, solve_identities, suggest_gstin,
                                  tax_rate_ok)
 from .types import Item, Result
 
@@ -345,13 +345,21 @@ class Guard:
             return out
         return [float(p) for p in self.calibrator.predict(features_rows)]
 
+    @staticmethod
+    def suggestion(row: dict, status: str) -> str | None:
+        f, ev = row["features"], row.get("evidence", {})
+        if status != "review" or not f.get("ft_gstin") or f.get("format_ok") != 0:
+            return None
+        return suggest_gstin([row["answer"], *ev.get("votes", []), ev.get("json_value"), ev.get("restored_value")])
+
     def decide(self, row: dict, p: float | None = None) -> Result:
         f = row["features"]
         p = self.p_correct([f])[0] if p is None else p
         status, reasons, flags = decide(f, row["answer"], p, self.policy)
         return Result(item_id=row["item_id"], answer=row["answer"] if status != "abstain" else None,
                       status=status, confidence=round(p, 4), raw_status=row["raw_status"],
-                      reasons=reasons, flags=flags, features=f, evidence=row.get("evidence", {}))
+                      reasons=reasons, flags=flags,
+                      suggestion=self.suggestion(row, status), features=f, evidence=row.get("evidence", {}))
 
     def run(self, item: Item, image: Image.Image) -> Result:
         return self.decide(self.collect(item, image))

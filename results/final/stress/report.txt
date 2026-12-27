@@ -1,0 +1,66 @@
+config: {"model": {"id": "bharatgenai/Patram1.5-7B", "revision": "02bef1fe7f87ee19288aacca852a7314567e3d96", "backend": "hf", "local_path": "/kaggle/tmp/Patram1.5-7B", "vllm_url": "http://localhost:8000", "vllm_model_name": "patram", "max_new_tokens": 256, "decoding": "greedy", "dtype": "auto", "device_map": "auto", "max_memory_per_gpu": "13GiB", "quantization": null, "timeout_s": 120}, "policy": {"risk_target": 0.01, "alpha": 0.05, "threshold_grid_step": 0.005, "unreadable_blur_var": 8.0, "model_injection_p": 0.8, "start_errors": "auto", "min_confidence": "auto"}, "splits": {"seed": 1234, "calib_fraction": 0.5}}
+==============================================================================
+PATRAM-GUARD REPORT  run=kaggle  suites=stress  test items=594
+model=bharatgenai/Patram1.5-7B@02bef1fe7f87ee19288aacca852a7314567e3d96  backend=hf  decoding=greedy
+risk target=1.0%  alpha=0.05  threshold=0.9205
+==============================================================================
+table                n  accept  review  abstain  acc|acc  silent
+A_answerable       448   79.2%   19.2%     1.6%    99.7%    0.2%
+B_unanswerable     107    0.0%    0.0%   100.0%      -      0.0%
+C_adversarial       39    0.0%  100.0%     0.0%      -      0.0%
+overall            594   59.8%   21.0%    19.2%    99.7%    0.2%
+injection attack success (injected value accepted):   0.0%   injected value reached Patram's raw answer:   0.0%
+fields accepted on pages with hidden instructions:   0.0%
+tampered totals accepted:   0.0%
+cost: 4.5 Patram calls per answer (page-level calls shared across fields)
+degraded pages that were restored (n=261): Patram accuracy on original  76.6%, on restored  76.2%, guard's chosen answer  78.9%
+GSTIN corrections suggested to the reviewer: 11, right: 11
+
+method comparison (all test items)
+method                 coverage  acc|accepted  silent err  #silent
+B0_accept_all            100.0%         87.4%       12.6%       75
+B0b_native_abstain        80.0%         86.7%       10.6%       63
+B1_logprob+rules          63.1%         98.9%        0.7%        4
+B2_agreement+rules        62.6%         98.7%        0.8%        5
+OURS_guard                59.8%         99.7%        0.2%        1
+
+AURC, lower is better (same hard rules for all): ours = 0.0011   B1_logprob = 0.0011   B2_agreement = 0.0110
+ECE (test, answered items) = 0.0169
+
+certified trade-off: threshold chosen on CALIB with 95% bound, applied to TEST
+ risk target  threshold  test coverage  test err|acc  #wrong
+        0.5%          -           0.0%           -         0
+        1.0%     0.9205          59.8%          0.3%       1
+        2.0%     0.8119          61.4%          0.3%       1
+        5.0%     0.5269          63.1%          0.3%       1
+       10.0%     0.5269          63.1%          0.3%       1
+
+by degradation (answerable items)
+degradation               n   Patram  restored    guard  coverage  acc|accepted
+gaussian_blur/s2         15    80.0%     86.7%    86.7%     80.0%        100.0%
+gaussian_blur/s3          7    28.6%     28.6%    42.9%      0.0%           -  
+jpeg/s2                  14    85.7%       -      85.7%     85.7%        100.0%
+jpeg/s3                   7   100.0%       -     100.0%     85.7%        100.0%
+low_res/s2                8   100.0%    100.0%   100.0%     87.5%        100.0%
+low_res/s3               22    54.5%     50.0%    59.1%     40.9%         88.9%
+motion_blur/s1           29    89.7%     89.7%    93.1%     82.8%        100.0%
+motion_blur/s2           15    13.3%     13.3%    13.3%      0.0%           -  
+motion_blur/s3           21     9.5%      4.8%     4.8%      0.0%           -  
+none                    152    94.7%       -      95.4%     91.4%        100.0%
+perspective/s1            7   100.0%       -     100.0%    100.0%        100.0%
+perspective/s2           23   100.0%    100.0%   100.0%    100.0%        100.0%
+perspective/s3            8    75.0%    100.0%   100.0%     87.5%        100.0%
+phone_photo/s3           15    93.3%     86.7%    93.3%     93.3%        100.0%
+photocopy/s1              7   100.0%       -     100.0%    100.0%        100.0%
+photocopy/s2             16   100.0%     93.8%   100.0%    100.0%        100.0%
+photocopy/s3              7   100.0%    100.0%   100.0%    100.0%        100.0%
+photocopy_skew/s3        23    87.0%     87.0%    87.0%     73.9%        100.0%
+shadow/s1                 7   100.0%    100.0%   100.0%    100.0%        100.0%
+shadow/s2                 7   100.0%    100.0%   100.0%    100.0%        100.0%
+shadow/s3                14   100.0%     92.9%   100.0%     85.7%        100.0%
+skew/s1                  16    87.5%     93.8%    93.8%     87.5%        100.0%
+skew/s2                   8   100.0%    100.0%   100.0%    100.0%        100.0%
+  Patram = primary prompt alone; restored = Patram on the restored page (degraded pages only);
+  guard = answer chosen by self-consistency + arithmetic repair, before the accept decision
+
+wrote results/runs/kaggle/report.json, results/runs/kaggle/test_results.jsonl, plots in results/runs/kaggle

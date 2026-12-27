@@ -78,7 +78,7 @@ def predict_page(guard: Guard, image: Image.Image, fields: list[str], questions:
     results = guard.run_page(items, image) if items else []
     results += [guard.run(Item(item_id=q, doc_id="page", image_path="", question=q), image) for q in questions]
     return [{"field": r.item_id, "answer": r.answer, "status": r.status, "confidence": r.confidence,
-             "reasons": r.reasons, "flags": r.flags} for r in results]
+             "reasons": r.reasons, "flags": r.flags, "suggestion": r.suggestion} for r in results]
 
 
 def main():
@@ -103,7 +103,8 @@ def main():
         print(f"\n{name}")
         for r in out[name]:
             print(f"  {r['status'].upper():<8}{r['field'][:34]:<36}{(r['answer'] or '-')[:40]:<42}"
-                  f"{r['confidence']:.3f}  {'; '.join(r['reasons'])}")
+                  f"{r['confidence']:.3f}  {'; '.join(r['reasons'])}"
+                  + (f"; did you mean {r['suggestion']}?" if r['suggestion'] else ""))
     if a.json:
         Path(a.json).write_text(json.dumps(out, indent=2, ensure_ascii=False), encoding="utf-8")
         print(f"\nwrote {a.json}")

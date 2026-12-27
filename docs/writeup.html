@@ -1,0 +1,50 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Patram Guard write-up</title><style>
+@page{size:A4;margin:15mm 17mm}body{font:10.3pt/1.42 Georgia,serif;color:#1b2430;margin:0}h1{font-size:19pt;margin:0 0 2pt}
+h2{break-after:avoid;font-size:12.5pt;margin:11pt 0 3pt}p{margin:0 0 5pt}ul{margin:2pt 0 5pt;padding-left:15pt}li{margin-bottom:2.5pt}
+table{width:100%;border-collapse:collapse;margin:5pt 0 7pt;font:9.3pt/1.35 system-ui,sans-serif}th,td{text-align:right;padding:3pt 5pt;border-bottom:.6pt solid #c4cbd4}
+th:first-child,td:first-child{text-align:left}tr.us td{font-weight:700}code{font-size:9pt}.meta{color:#4b5665}</style>
+<h1>Patram Guard: zero silent errors on Indian invoices</h1>
+<p class="meta">BharatGen Hackathon 2026, Track 3. Code, data and evidence: github.com/Hrishi-006/patram-guard</p>
+<h2>Problem</h2>
+<p>An accounts-payable clerk types GST invoices into Tally or an ERP. A wrong GSTIN can block an input tax credit claim and a wrong
+total becomes a wrong payment. Patram 1.5 reads these pages well, but on our stress set 12.6% of its answers were wrong or
+unsafe to use, and nothing in the output says which. A clerk then has to check everything, or miss the errors.</p>
+<p>Patram Guard wraps Patram 1.5 so every answer comes back as <b>accept</b>, <b>review</b> (with the reason) or <b>abstain</b>.</p>
+<h2>Approach</h2>
+<ul><li><b>Patram reads each page several ways:</b> a full transcript, a JSON extraction, three phrasings per field, and a second look at a
+restored copy when the scan is poor. It also checks its own final answer and says whether the page hides instructions. About 4.5 calls per answer.</li>
+<li><b>Rules that do not depend on the model:</b> GSTIN checksum, date and amount formats, subtotal + tax = total, CGST + SGST = tax,
+GST slabs, blur, and English and Hindi patterns for instructions aimed at an AI. A failed rule can never be accepted.</li>
+<li><b>A calibrated score:</b> 36 signals become one probability of being correct. The accept threshold is the loosest one whose 95%
+Clopper&ndash;Pearson bound on calibration errors stays under 1%.</li>
+<li><b>Help for the reviewer:</b> if a GSTIN fails its checksum, the guard suggests the single valid GSTIN reachable by undoing
+look-alike or doubled characters. It is never accepted automatically, since the printed number may itself be wrong.</li></ul>
+<h2>Results</h2>
+<p>Patram 1.5 (pinned revision, greedy, fp16 on 2&times; T4) on 1,197 questions over synthetic GST invoices: 10 kinds of damage at 3
+severities, absent fields, hidden instructions and tampered totals. We split by invoice, set everything on one half, froze it, then scored the other half once.</p>
+<table><tr><th>594 test questions, 20 invoices<th>Answered automatically<th>Correct among those<th>Wrong let through</tr>
+<tr><td>Plain Patram, accept everything<td>100%<td>87.4%<td>75</tr><tr><td>Patram&rsquo;s own &ldquo;I don&rsquo;t know&rdquo;<td>80.0%<td>86.7%<td>63</tr>
+<tr><td>Log-probability threshold + our rules<td>63.1%<td>98.9%<td>4</tr><tr><td>Prompt agreement + our rules<td>62.6%<td>98.7%<td>5</tr>
+<tr class="us"><td>Patram Guard<td>59.8%<td>99.7%<td>1</tr></table>
+<ul><li>Where the answer is on the page, the guard accepts 79.2%. The rest of the gap to 100% is mostly questions that should not be answered.</li>
+<li>It accepted none of the 107 questions with no answer on the page, no amount from a tampered invoice, and nothing from a page with hidden instructions.</li>
+<li>All 11 suggested GSTIN corrections were right.</li></ul>
+<p><b>How far to trust the 1%.</b> The measured test error is 1 in 355 (0.28%). That sample alone supports an upper bound of 1.33% at 95%
+confidence, and answers from one invoice are related, so this is strong evidence on this kind of page rather than a proof for all documents.</p>
+<p><b>Public benchmark: CORD v2 receipts.</b> Same settings, fitted on 100 validation receipts, scored once on 100 test receipts (500
+questions). No threshold could be certified at 1%, so there the guard accepts nothing and sends everything to a person. At a 5% limit it
+accepts 44.0% with 98.6% correct (3 wrong of 220); accepting everything gives 86.8% (66 wrong). All 217 accepted answers on annotated fields were
+right; the 3 wrong ones are on unannotated fields and may be label gaps, but we count them as wrong. Reading each page several ways lifted accuracy on those fields from 92.0% to 96.6%.</p>
+<h2>Where it fails</h2>
+<ul><li><b>The one accepted error.</b> On a very low-resolution page every reading and Patram&rsquo;s self-check said 78,406.52; the page says
+78,405.52. The difference fits the &plusmn;&#8377;1 round-off allowance. We did not tune this away after seeing the test half.</li>
+<li><b>Strong motion blur</b> breaks Patram: 13% and 10% correct at severities 2 and 3. The guard accepts nothing there, so a person must read those pages.</li>
+<li><b>Restoring bad scans did not help:</b> 76.6% correct on the original pages, 76.2% on restored ones. Voting and arithmetic repair reached 78.9%.</li>
+<li><b>Receipts: a near-synonym instead of &ldquo;not on the page&rdquo;.</b> With no printed subtotal, Patram often gives the total, and all its readings agree. This is why 1% could not be certified on CORD.</li>
+<li><b>Our calibrator barely beats a simple score on invoices.</b> With the same rules, plain log-probability ranks answers equally well (AURC 0.0011 for both); on receipts ours is better (0.0217 against 0.0263).</li>
+<li><b>Synthetic pages:</b> one family of English layouts. Other documents will differ.</li></ul>
+<h2>Next steps</h2>
+<ul><li>Pilot with one accounts team on consented, redacted invoices, and measure minutes saved per invoice and errors caught.</li>
+<li>Check that a field&rsquo;s own label is printed beside the value, recalibrate on more receipts, and re-ask on a zoomed crop when a page is low resolution.</li>
+<li>Extend the rules and prompts to Hindi and other Indian-language invoices.</li></ul>
+<p><b>Reproduce the table without a GPU:</b> <code>python eval.py report --config configs/kaggle.yaml --run-root results/final --run stress --suites stress</code></p></html>

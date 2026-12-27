@@ -29,6 +29,41 @@ def valid_gstin(s: str) -> bool:
     return gstin_checksum_char(s[:14]) == s[14]
 
 
+_GSTIN_SHAPE = "DDLLLLLDDDDLXZX"      # D digit, L letter, Z the fixed letter Z, X either
+_TO_DIGIT = {"O": "0", "Q": "0", "D": "0", "I": "1", "L": "1", "Z": "2", "S": "5", "G": "6", "T": "7", "B": "8"}
+_TO_LETTER = {"0": "O", "1": "I", "2": "Z", "5": "S", "6": "G", "7": "T", "8": "B"}
+
+
+def _fit_gstin_shape(s: str) -> str | None:
+    out = []
+    for ch, kind in zip(s, _GSTIN_SHAPE):
+        if kind == "D" and not ch.isdigit():
+            ch = _TO_DIGIT.get(ch)
+        elif kind == "L" and not ch.isalpha():
+            ch = _TO_LETTER.get(ch)
+        elif kind == "Z" and ch != "Z":
+            ch = "Z" if ch in "27" else None
+        if ch is None:
+            return None
+        out.append(ch)
+    return "".join(out)
+
+
+def suggest_gstin(readings: list[str | None]) -> str | None:
+    """Likely GSTIN when every reading fails the checksum: undo look-alike characters (I/1, O/0, ...) and
+    one doubled or extra character. Returned only if all repairable readings lead to the same valid GSTIN.
+
+    This is a hint for the reviewer, never an accepted answer: a wrong GSTIN may really be printed on the page."""
+    found: set[str] = set()
+    for r in readings:
+        s = re.sub(r"[^A-Z0-9]", "", (r or "").upper())
+        if valid_gstin(s):
+            return None
+        bases = [s] if len(s) == 15 else [s[:i] + s[i + 1:] for i in range(16)] if len(s) == 16 else []
+        found |= {f for f in map(_fit_gstin_shape, bases) if f and valid_gstin(f)}
+    return found.pop() if len(found) == 1 else None
+
+
 def valid_pan(s: str) -> bool:
     return bool(re.fullmatch(r"[A-Z]{3}[ABCFGHJLPT][A-Z]\d{4}[A-Z]", (s or "").strip().upper()))
 

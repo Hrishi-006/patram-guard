@@ -50,6 +50,7 @@ class Result:
     raw_status: str                    # what Patram natively did: answered | abstained
     reasons: list[str] = dc_field(default_factory=list)
     flags: list[str] = dc_field(default_factory=list)
+    suggestion: str | None = None      # likely correction for the reviewer; never accepted automatically
     features: dict[str, Any] = dc_field(default_factory=dict)
     evidence: dict[str, Any] = dc_field(default_factory=dict)
 

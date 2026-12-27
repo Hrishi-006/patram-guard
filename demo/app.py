@@ -1,7 +1,7 @@
 """Gradio demo: upload a document page, get each field with accept / review / abstain and the reasons.
 
     pip install -e ".[demo]"
-    python demo/app.py --run latest            # uses results/runs/latest/{calibrator.joblib,policy.json}
+    python demo/app.py            # frozen guard in results/final/stress; --run NAME uses results/runs/NAME
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ COLORS = {"accept": "#1a7f37", "review": "#b58100", "abstain": "#cf222e"}
 def build_guard(cfg_path: str, run: str) -> Guard:
     with open(cfg_path, encoding="utf-8") as fh:
         cfg = yaml.safe_load(fh)
-    d = Path("results/runs") / run
+    d = Path("results/final/stress") if run == "final" else Path("results/runs") / run
     cal = joblib.load(d / "calibrator.joblib") if (d / "calibrator.joblib").exists() else None
     pol = Policy.load(d / "policy.json") if (d / "policy.json").exists() else None
     return Guard(make_backend(cfg), cfg, cal, pol)
@@ -39,7 +39,7 @@ def main():
 
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default="configs/eval.yaml")
-    ap.add_argument("--run", default="latest")
+    ap.add_argument("--run", default="final")
     a = ap.parse_args()
     guard = build_guard(a.config, a.run)
 
@@ -62,7 +62,7 @@ def main():
             rows.append(f"<tr><td><b>{html.escape(it.field or it.question)}</b></td>"
                         f"<td>{html.escape(r.answer or '—')}</td>"
                         f"<td style='color:{c};font-weight:700'>{r.status.upper()}</td>"
-                        f"<td>{r.confidence:.3f}</td><td>{html.escape('; '.join(r.reasons + r.flags))}</td></tr>")
+                        f"<td>{r.confidence:.3f}</td><td>{html.escape('; '.join(r.reasons + r.flags + ([f'did you mean {r.suggestion}?'] if r.suggestion else [])))}</td></tr>")
         return ("<table style='width:100%'><tr><th>field</th><th>answer</th><th>status</th>"
                 "<th>P(correct)</th><th>why</th></tr>" + "".join(rows) + "</table>")
 

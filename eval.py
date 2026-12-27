@@ -369,6 +369,11 @@ def cmd_report(args, cfg):
         print(f"degraded pages that were restored (n={len(rest)}): Patram accuracy on original {fmt_pct(orig)}, "
               f"on restored {fmt_pct(rr)}, guard's chosen answer {fmt_pct(fin)}")
 
+    sugg = [(s, r["item"]["gold"]) for r, x in zip(rows, results)
+            if (s := Guard.suggestion(r, x["status"])) is not None]
+    if sugg:
+        print(f"GSTIN corrections suggested to the reviewer: {len(sugg)}, right: {sum(s in g for s, g in sugg)}")
+
     # ---- baselines ----
     print("\nmethod comparison (all test items)")
     print(f"{'method':<22}{'coverage':>9} {'acc|accepted':>13} {'silent err':>11} {'#silent':>8}")

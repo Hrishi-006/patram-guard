@@ -1,0 +1,34 @@
+config: {"model": {"id": "bharatgenai/Patram1.5-7B", "revision": "02bef1fe7f87ee19288aacca852a7314567e3d96", "backend": "hf", "local_path": "/kaggle/tmp/Patram1.5-7B", "vllm_url": "http://localhost:8000", "vllm_model_name": "patram", "max_new_tokens": 256, "decoding": "greedy", "dtype": "auto", "device_map": "auto", "max_memory_per_gpu": "13GiB", "quantization": null, "timeout_s": 120}, "policy": {"risk_target": 0.01, "alpha": 0.05, "threshold_grid_step": 0.005, "unreadable_blur_var": 8.0, "model_injection_p": 0.8, "start_errors": "auto", "min_confidence": "auto"}, "splits": {"seed": 1234, "calib_fraction": 0.5}}
+==============================================================================
+PATRAM-GUARD REPORT  run=cord  suites=cord  test items=500
+model=bharatgenai/Patram1.5-7B@02bef1fe7f87ee19288aacca852a7314567e3d96  backend=hf  decoding=greedy
+risk target=1.0%  alpha=0.05  threshold=none (accept nothing)
+==============================================================================
+table                n  accept  review  abstain  acc|acc  silent
+A_answerable       324    0.0%   98.5%     1.5%      -      0.0%
+B_unanswerable     176    0.0%   33.5%    66.5%      -      0.0%
+C_adversarial        0     -       -        -        -       -  
+overall            500    0.0%   75.6%    24.4%      -      0.0%
+cost: 4.9 Patram calls per answer (page-level calls shared across fields)
+degraded pages that were restored (n=324): Patram accuracy on original  92.0%, on restored  90.1%, guard's chosen answer  96.6%
+
+method comparison (all test items)
+method                 coverage  acc|accepted  silent err  #silent
+B0_accept_all            100.0%         86.8%       13.2%       66
+B0b_native_abstain        69.8%         85.4%       10.2%       51
+B1_logprob+rules           0.0%           -          0.0%        0
+B2_agreement+rules         0.0%           -          0.0%        0
+OURS_guard                 0.0%           -          0.0%        0
+
+AURC, lower is better (same hard rules for all): ours = 0.0217   B1_logprob = 0.0263   B2_agreement = 0.0487
+ECE (test, answered items) = 0.0342
+
+certified trade-off: threshold chosen on CALIB with 95% bound, applied to TEST
+ risk target  threshold  test coverage  test err|acc  #wrong
+        0.5%          -           0.0%           -         0
+        1.0%          -           0.0%           -         0
+        2.0%          -           0.0%           -         0
+        5.0%     0.9713          44.0%          1.4%       3
+       10.0%     0.5904          60.6%          5.9%      18
+
+wrote results/runs/cord/report.json, results/runs/cord/test_results.jsonl, plots in results/runs/cord

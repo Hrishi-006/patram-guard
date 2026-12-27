@@ -1,0 +1,11 @@
+CORD: frozen before the test split was scored, 2026-12-27 18:27 IST
+Fitted on the validation split only (100 receipts, 500 questions), same config as the stress set, no tuning for CORD.
+Calibration result: no threshold certifies 1%; 5% certifies at 48.8% coverage.
+To be reported whatever the outcome: the 1% policy (accepts nothing), every row of the pre-set trade-off table,
+and the 5% row split into annotated and unannotated fields.
+55e7abdbea6a763b0329ad8885443376b776f4021032d06eb1b6e338819aa124  results/runs/cord/cord.jsonl
+1556d9dc2f0c90e0e8c96455369944d0654f4bc28f1bcd0c7c1b99ecf812ae41  results/runs/cord/policy.json
+3a8e981278e8613cb4b99ee1d47afd28b6eed8d2f7e2a49c26bd4d1fd51126d8  results/runs/cord/calibrator.joblib
+1b0427c53b178ac4d8a3c4d2f67023ac5971e4efa3779f85a62a45d6f0ba0b86  results/runs/cord/fit_report.json
+abeeaabbfa6249e3cda80a5b4fdaca4a21a161120ccd10a8db7aed2f2ed72847  configs/kaggle.yaml
+b003d9552b69cf24aec54489c2fc06c587afacfa69fbb5d948e2f641c667d367  eval.py

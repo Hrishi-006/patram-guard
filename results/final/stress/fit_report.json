@@ -1,0 +1,56 @@
+{
+  "n_calib": 603,
+  "n_with_answer": 502,
+  "base_accuracy": 0.9203187250996016,
+  "threshold": 0.9204529215670963,
+  "calib_accepted": 427,
+  "calib_errors": 0,
+  "calib_upper_bound": 0.008601852486437366,
+  "calib_coverage": 0.7081260364842454,
+  "oof_ece": 0.027023425644068608,
+  "coefficients": {},
+  "baselines": {
+    "B1_logprob": {
+      "feature": "lp_mean",
+      "threshold": -0.14704342622867855
+    },
+    "B2_agreement": {
+      "feature": "agree_frac",
+      "threshold": 0.8616666666666669
+    }
+  },
+  "calibrator_kind": "gbdt",
+  "alpha_used": 0.025,
+  "tradeoff": [
+    {
+      "risk_target": 0.005,
+      "threshold": null,
+      "calib_coverage": 0.0,
+      "calib_upper_bound": 0.0
+    },
+    {
+      "risk_target": 0.01,
+      "threshold": 0.9204529215670963,
+      "calib_coverage": 0.7081260364842454,
+      "calib_upper_bound": 0.008601852486437366
+    },
+    {
+      "risk_target": 0.02,
+      "threshold": 0.81186459794675,
+      "calib_coverage": 0.7180762852404643,
+      "calib_upper_bound": 0.008483165243760096
+    },
+    {
+      "risk_target": 0.05,
+      "threshold": 0.5268852598954615,
+      "calib_coverage": 0.7213930348258707,
+      "calib_upper_bound": 0.00844432732903667
+    },
+    {
+      "risk_target": 0.1,
+      "threshold": 0.5268852598954615,
+      "calib_coverage": 0.7213930348258707,
+      "calib_upper_bound": 0.00844432732903667
+    }
+  ]
+}

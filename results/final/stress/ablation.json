@@ -1,0 +1,62 @@
+{
+  "all signals": {
+    "calib_coverage": 0.7081260364842454,
+    "test_coverage": 0.5976430976430976,
+    "test_error": 0.0028169014084507044,
+    "test_wrong": 1
+  },
+  "- logprob": {
+    "calib_coverage": 0.7048092868988391,
+    "test_coverage": 0.601010101010101,
+    "test_error": 0.0028011204481792717,
+    "test_wrong": 1
+  },
+  "- self_verify": {
+    "calib_coverage": 0.714759535655058,
+    "test_coverage": 0.6026936026936027,
+    "test_error": 0.002793296089385475,
+    "test_wrong": 1
+  },
+  "- agreement": {
+    "calib_coverage": 0.7081260364842454,
+    "test_coverage": 0.5993265993265994,
+    "test_error": 0.0028089887640449437,
+    "test_wrong": 1
+  },
+  "- json": {
+    "calib_coverage": 0.7081260364842454,
+    "test_coverage": 0.5976430976430976,
+    "test_error": 0.0028169014084507044,
+    "test_wrong": 1
+  },
+  "- restored_reread": {
+    "calib_coverage": 0.7081260364842454,
+    "test_coverage": 0.5976430976430976,
+    "test_error": 0.0028169014084507044,
+    "test_wrong": 1
+  },
+  "- grounding": {
+    "calib_coverage": 0.7081260364842454,
+    "test_coverage": 0.5976430976430976,
+    "test_error": 0.0028169014084507044,
+    "test_wrong": 1
+  },
+  "- validators": {
+    "calib_coverage": 0.7064676616915423,
+    "test_coverage": 0.563973063973064,
+    "test_error": 0.0029850746268656717,
+    "test_wrong": 1
+  },
+  "- image_quality": {
+    "calib_coverage": 0.7197346600331676,
+    "test_coverage": 0.6077441077441077,
+    "test_error": 0.002770083102493075,
+    "test_wrong": 1
+  },
+  "- field_type": {
+    "calib_coverage": 0.7064676616915423,
+    "test_coverage": 0.5925925925925926,
+    "test_error": 0.002840909090909091,
+    "test_wrong": 1
+  }
+}

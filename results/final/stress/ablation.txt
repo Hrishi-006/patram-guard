@@ -1,0 +1,13 @@
+
+ablation at risk target 1.0% (fit + threshold on calib, numbers on test)
+signals                    calib cov  test cov  test err|acc  #wrong
+all signals                    70.8%     59.8%          0.3%       1
+- logprob                      70.5%     60.1%          0.3%       1
+- self_verify                  71.5%     60.3%          0.3%       1
+- agreement                    70.8%     59.9%          0.3%       1
+- json                         70.8%     59.8%          0.3%       1
+- restored_reread              70.8%     59.8%          0.3%       1
+- grounding                    70.8%     59.8%          0.3%       1
+- validators                   70.6%     56.4%          0.3%       1
+- image_quality                72.0%     60.8%          0.3%       1
+- field_type                   70.6%     59.3%          0.3%       1

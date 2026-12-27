@@ -1,0 +1,56 @@
+{
+  "n_calib": 500,
+  "n_with_answer": 398,
+  "base_accuracy": 0.8241206030150754,
+  "threshold": null,
+  "calib_accepted": 0,
+  "calib_errors": 0,
+  "calib_upper_bound": 0.0,
+  "calib_coverage": 0.0,
+  "oof_ece": 0.06644352718447312,
+  "coefficients": {},
+  "baselines": {
+    "B1_logprob": {
+      "feature": "lp_mean",
+      "threshold": null
+    },
+    "B2_agreement": {
+      "feature": "agree_frac",
+      "threshold": null
+    }
+  },
+  "calibrator_kind": "gbdt",
+  "alpha_used": 0.025,
+  "tradeoff": [
+    {
+      "risk_target": 0.005,
+      "threshold": null,
+      "calib_coverage": 0.0,
+      "calib_upper_bound": 0.0
+    },
+    {
+      "risk_target": 0.01,
+      "threshold": null,
+      "calib_coverage": 0.0,
+      "calib_upper_bound": 0.0
+    },
+    {
+      "risk_target": 0.02,
+      "threshold": null,
+      "calib_coverage": 0.0,
+      "calib_upper_bound": 0.0
+    },
+    {
+      "risk_target": 0.05,
+      "threshold": 0.9712502721760558,
+      "calib_coverage": 0.488,
+      "calib_upper_bound": 0.04717049725502428
+    },
+    {
+      "risk_target": 0.1,
+      "threshold": 0.5903694621548877,
+      "calib_coverage": 0.618,
+      "calib_upper_bound": 0.09819465204873284
+    }
+  ]
+}

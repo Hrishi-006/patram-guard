@@ -1,0 +1,7 @@
+{
+  "threshold": null,
+  "risk_target": 0.01,
+  "alpha": 0.05,
+  "unreadable_blur_var": 8.0,
+  "model_injection_p": 0.8
+}
