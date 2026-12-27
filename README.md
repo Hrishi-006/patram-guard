@@ -149,25 +149,38 @@ scripts/          GPU setup + Day-1 smoke test
 
 ## Results so far (mock backend: plumbing only, NOT Patram's accuracy)
 
-No GPU numbers yet. The table below compares the original scaffold with this version on the **same**
-4,707-item stress set using the fake model in `model.py`, whose misreadings are correlated across prompts
-and across its own transcription. It shows the machinery works; it says nothing about real Patram accuracy.
+No GPU numbers yet. The numbers below use the fake model in `model.py`, whose misreadings are correlated across
+prompts and across its own transcription. They show the machinery works; they say nothing about real Patram
+accuracy.
 
-| risk target 1%, test split | original | this version |
-|---|---|---|
-| coverage (auto-accepted, all items) | 27.2% | 68.2% |
-| accepted but wrong | 0 / 651 | 6 / 1,633 (0.4%) |
-| AURC (lower = better ranking) | 0.0165 | 0.0053 |
-| coverage at a 0.5% target | 24.7% | 61.1% |
-| collect time (no model latency) | 14 min | 1 min 45 s |
+Stress set from `python -m patram_guard.stress --out data/stress --docs 200 --variants 3 --hand-font auto`
+(7,749 items on 861 pages: 6,128 answerable, 1,281 unanswerable, 340 adversarial), then
+`python eval.py all --backend mock --suites stress --fresh`. Threshold certified on the calib split
+(3,843 items), numbers on the test split (3,906 items):
 
-The table above was produced before a mock bug was fixed: the fake model keyed its JSON output by field
-labels, so the JSON reading was always empty. With that fixed (and the blur cutoff lowered from 15 to 8, which
-stopped abstaining on moderately blurred pages Patram reads correctly), the 7,749-item stress set gives 66.9%
-test coverage with 20 accepted-but-wrong (0.8%) at the 1% target. Tried and rejected on the same set because they
-did not help: a vote-margin signal, Patram yes/no verification of competing candidates, monotone constraints on
-the boosted calibrator, and skipping the second re-phrasing when the first readings agree (12% cheaper, but more
-accepted errors).
+| risk target 1%, test split | B0: accept all | B0b: Patram's native abstention | Patram Guard |
+|---|---|---|---|
+| coverage (auto-accepted, all items) | 100% | 88.9% | 66.6% |
+| accuracy among accepted | 75.0% | 71.9% | 99.3% |
+| accepted but wrong | 977 | 977 | 17 (0.4% of all items) |
+
+* Error among accepted on test: 0.7% (calib: 11 errors in 2,647 accepted, 95% upper bound 0.74%).
+* AURC (lower = better ranking, same hard rules for all): 0.0093 vs. 0.0250 log-prob only and 0.0332 agreement only.
+* Coverage at a 0.5% target: 66.0% with 12 wrong (0.5% among accepted).
+* Attacks: no injected value accepted, no field accepted on a page with hidden instructions (Patram's raw answer
+  took the injected value 9.7% of the time), no tampered total accepted. No unanswerable field accepted.
+* Degraded pages: coverage falls with severity while accuracy among accepted stays at 94–100% for every
+  degradation × severity; nothing is accepted on the most blurred pages (Gaussian blur, severity 3).
+* Cost: 5.0 Patram calls per answer.
+
+History: the original scaffold reached 27.2% coverage on an earlier 4,707-item set (whose degraded variants
+shared item ids, so it must not be used with the current code). A mock bug that left the JSON reading always
+empty was fixed, the blur cutoff was lowered from 15 to 8 (it was abstaining on moderately blurred pages Patram
+reads correctly), and the prompts were aligned with Patram 1.5's official templates; before that last change the
+same 7,749-item set gave 66.9% coverage with 20 accepted-but-wrong. Tried and rejected because they did not help:
+a vote-margin signal, Patram yes/no verification of competing candidates, monotone constraints on the boosted
+calibrator, and skipping the second re-phrasing when the first readings agree (12% cheaper, but more accepted
+errors).
 
 ## Known limitations and failure modes found so far
 
