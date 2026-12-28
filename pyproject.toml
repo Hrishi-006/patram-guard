@@ -7,12 +7,12 @@ name = "patram-guard"
 version = "0.1.0"
 description = "Zero silent errors: calibrated accept / review / abstain decisions on top of BharatGen Patram 1.5"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = { text = "Apache-2.0" }
 dependencies = [
   "numpy>=1.26",
   "scipy>=1.11",
-  "scikit-learn>=1.4",
+  "scikit-learn==1.8.0",  # the frozen calibrators in results/final were saved with 1.8.0; newer versions cannot load them
   "pillow>=10.1",
   "opencv-python-headless>=4.8",
   "pyyaml>=6.0",
