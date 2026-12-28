@@ -26,7 +26,8 @@ answer on the page, no amount from a tampered invoice, and nothing from a page w
 1%, so at that setting the guard refuses to accept anything automatically. At a 5% limit it accepts 44.0%, and 98.6%
 of those are right (3 wrong of 220). [Details](#cord-receipts).
 
-Read the [two-page write-up](docs/PatramGuard_WriteUp.pdf) for the short version.
+Watch the [3-minute video](https://drive.google.com/file/d/1TxkjYuWtg3AUXzjmVTbI1x4z6EJeYsYv/view?usp=sharing) and read the
+[two-page write-up](docs/PatramGuard_WriteUp.pdf) for the short version.
 
 See it without a GPU: open [`demo/replay.html`](demo/replay.html). Reproduce both results in about a minute:
 
